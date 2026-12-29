@@ -1,0 +1,368 @@
+/*
+ * MIT License
+ *
+ * Copyright (c) 2025 Dominik Protasewicz
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
+/**
+ * @file fixed_step.cpp
+ * @brief The clock of the fixed logic step, and the frames drawn between two steps.
+ */
+
+#include <windows.h>
+#include <algorithm>
+#include <array>
+#include <format>
+#include <ranges>
+#include <stdexcept>
+#include <vector>
+
+#include "fixed_step.hpp"
+
+namespace FixedStep
+{
+    uintptr_t* canvasList = nullptr;
+
+    namespace
+    {
+        constexpr i32 maxSteps = 4;     ///< Steps per drawn frame at most. A longer debt is dropped.
+        constexpr std::array channels { &cameraChannel, &modelChannel, &effectChannel, &hudChannel };
+
+        std::vector<SafetyHookMid> hooks;
+        SafetyHookInline renderHook;
+
+        /// The game's own objects and functions, found by [`install`].
+        struct Game {
+            BOOL (WINAPI** queryCounter)(LARGE_INTEGER*) = nullptr; ///< Import slot of QueryPerformanceCounter.
+            void (__cdecl* endScene)() = nullptr;   ///< `FUN_00815bd0`: ends the scene, keeps the draw lists.
+            uintptr_t* renderer = nullptr;          ///< `0x01b843c0`.
+            uintptr_t* frameMemory = nullptr;       ///< `0x01b84444`: vertices and matrices of one frame.
+            u32* arenaUsed = nullptr;               ///< `0x01a7f268`: bytes used of the draw arena.
+            u32* frameCounter = nullptr;            ///< `0x01a7f28c`: its lowest bit picks one of two vertex buffers.
+            u32* fastForward = nullptr;             ///< `0x01b83e9c`: up to 20 updates per pass, while loading.
+            std::array<f32*, 2> timeSteps{};        ///< `0x01a7c5ac` and `0x01a79cdc`.
+            uintptr_t app = 0;                      ///< The main loop's application object.
+            uintptr_t limiterEnd = 0;               ///< `0x00821be1`: behind the limiter's waiting loop.
+            uintptr_t presentEnd = 0;               ///< `0x00821d6c`: behind the main loop's Present.
+            uintptr_t flipEnd = 0;                  ///< `0x005cf73f`: behind the flip of the water targets.
+        } game;
+
+        /// All times are in ticks of the performance counter.
+        struct Clock {
+            i64 frequency = 0;
+            i64 stepPeriod = 0;
+            i64 framePeriod = 0;
+            i64 stepDue = 0;        ///< When the next step is due. The last one was due a step period earlier.
+            i64 frameDue = 0;       ///< When the frame being prepared is due.
+            i64 lastFrame = 0;      ///< When the frame before it was due.
+            bool skipFrame = false; ///< The running step is not presented.
+            bool recorded = false;  ///< The channels recorded the last step.
+        } clock;
+
+        i64 now() {
+            LARGE_INTEGER counter;
+            (*game.queryCounter)(&counter);
+            return counter.QuadPart;
+        }
+
+        /**
+         * @brief Waits until `due`: short naps, and a spin for the last 1.5 ms, which a nap could miss.
+         *
+         * @details
+         * Windows older than 10 1803 has no high-resolution timer. The game has set the system timer to 1 ms
+         * (`timeBeginPeriod` at `0x007e49ba`), so `Sleep(1)` is close enough there.
+         */
+        void waitUntil(i64 due) {
+            static HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+            for (i64 left = due - now(); left > 0; left = due - now()) {
+                LARGE_INTEGER nap { .QuadPart = -5000 };   // 0.5 ms from now
+                if (left * 2000 < clock.frequency * 3) {
+                    YieldProcessor();
+                }
+                else if (timer != nullptr && SetWaitableTimer(timer, &nap, 0, nullptr, nullptr, FALSE)) {
+                    WaitForSingleObject(timer, INFINITE);
+                }
+                else {
+                    Sleep(1);
+                }
+            }
+        }
+
+        /// Calls a virtual function of the application object.
+        void callApp(uintptr_t slot) {
+            reinterpret_cast<i32(__thiscall*)(uintptr_t)>(field<uintptr_t>(field<uintptr_t>(game.app, 0), slot))(game.app);
+        }
+
+        void setTimeSteps(f32 value) {
+            for (f32* step : game.timeSteps) {
+                *step = value;
+            }
+        }
+
+        /**
+         * @brief What beginning another scene or drawing changes, although the draw lists still depend on it.
+         */
+        struct DrawState {
+            static constexpr std::array<uintptr_t, 4> memoryFields { 0x08, 0x0c, 0x1c, 0x20 };
+            using Attributes = std::array<u8, 0xe0>;    ///< Canvas `+0x100`: attribute and light stacks.
+
+            std::array<u32, 4> memory{};
+            u32 arenaUsed = 0;
+            u32 frameCounter = 0;
+            std::vector<std::pair<uintptr_t, Attributes>> canvases;
+
+            void save() {
+                for (size_t i = 0; i < memory.size(); i++) {
+                    memory[i] = field<u32>(*game.frameMemory, memoryFields[i]);
+                }
+                arenaUsed = *game.arenaUsed;
+                frameCounter = *game.frameCounter;
+                canvases.clear();
+                for (uintptr_t canvas = *canvasList; canvas != 0; canvas = field<uintptr_t>(canvas, 0x4c)) {
+                    canvases.emplace_back(canvas, field<Attributes>(canvas, 0x100));
+                }
+            }
+
+            void restore() const {
+                for (size_t i = 0; i < memory.size(); i++) {
+                    field<u32>(*game.frameMemory, memoryFields[i]) = memory[i];
+                }
+                *game.arenaUsed = arenaUsed;
+                *game.frameCounter = frameCounter;
+                for (const auto& [canvas, attributes] : canvases) {
+                    field<Attributes>(canvas, 0x100) = attributes;
+                }
+            }
+        } drawState;
+
+        /**
+         * @brief Decides what the next pass of the main loop is for, and waits until it is time for it.
+         *
+         * @details
+         * The step a frame needs runs shortly before the frame is due, so that the frame is not late by the length
+         * of the step (about 1 ms, below 2 ms in 95% of the steps measured).
+         */
+        void beginStep(SafetyHookContext& ctx) {
+            i64 time = now();
+            game.app = field<uintptr_t>(ctx.esp, 0x44);
+            clock.framePeriod = field<u32>(ctx.esp, 0x14) * clock.frequency / 60000;
+            bool loading = *game.fastForward != 0;
+            if (loading || !clock.recorded) {
+                for (const Channel* channel : channels) {
+                    channel->forget();
+                }
+            }
+            clock.recorded = false;
+
+            if (loading) {
+                clock.frameDue = time;
+            }
+            else if (!clock.skipFrame) {
+                // After a step without canvases, which draws once at any frame rate, `stepDue` is the latest.
+                clock.frameDue = (std::max)({ clock.frameDue + clock.framePeriod, clock.stepDue, time });
+            }
+            if (loading || clock.frameDue - clock.stepDue >= maxSteps * clock.stepPeriod) {
+                clock.stepDue = clock.frameDue;
+            }
+            clock.stepDue += clock.stepPeriod;
+            clock.skipFrame = clock.stepDue <= clock.frameDue;
+            waitUntil(clock.frameDue - clock.frequency * 3 / 1000);
+
+            ctx.esi = 60000 / stepsPerSecond;   // the time step, in 1/1000 of 1/60 s
+            ctx.eip = game.limiterEnd;
+        }
+
+        /// Draws the lists once, as they are at `clock.frameDue`.
+        void drawFrame() {
+            f32 period = static_cast<f32>(clock.stepPeriod);
+            f32 sinceLast = static_cast<f32>(clock.frameDue - clock.lastFrame) / period;
+            f32 alpha = std::clamp(1.0f - static_cast<f32>(clock.stepDue - clock.frameDue) / period, 0.0f, 1.0f);
+            clock.lastFrame = clock.frameDue;
+
+            setTimeSteps((std::min)(sinceLast, static_cast<f32>(maxSteps)) * stepTime);
+            for (const Channel* channel : channels) {
+                channel->open(alpha, cameraCut);
+            }
+            renderHook.unsafe_call<void>();
+            for (const Channel* channel : channels | std::views::reverse) {
+                channel->close();
+            }
+            setTimeSteps(stepTime);
+        }
+
+        /**
+         * @brief Replaces `FUN_0056bb40`, which turns the finished draw lists of a step into Direct3D calls.
+         *
+         * @details
+         * Draws every frame that is due before the next step. The last one is left to the game, which ends its scene
+         * and presents it.
+         */
+        void __cdecl render() {
+            for (const Channel* channel : channels) {
+                channel->capture();
+            }
+            clock.recorded = true;
+            if (clock.skipFrame) {
+                return;
+            }
+            drawState.save();
+            while (true) {
+                waitUntil(clock.frameDue);
+                drawFrame();
+                i64 next = (std::max)(clock.frameDue + clock.framePeriod, now());
+                if (next >= clock.stepDue || *game.fastForward != 0) {
+                    return;
+                }
+                game.endScene();
+                callApp(0x24);
+                callApp(0x28);  // Present
+                callApp(0x38);  // window messages
+                if (field<u32>(game.app, 0x3c) != 0 || field<u32>(game.app, 0x40) != 0 ||
+                    field<u32>(*game.renderer, 0x98) != 0 || field<u32>(*game.renderer, 0x9c) != 0) {
+                    // The main loop has to exit or to reset the device now. This frame has been presented already.
+                    clock.skipFrame = true;
+                    return;
+                }
+                clock.frameDue = next;
+                field<u32>(game.app, 0x438) = 0;    // clear the render targets
+                callApp(0x18);                      // begin a scene
+                drawState.restore();
+            }
+        }
+    }
+
+    uintptr_t find(std::string signature) {
+        uintptr_t address = Utils::patternScan(GetModuleHandle(nullptr), signature);
+        if (address == 0) {
+            throw std::runtime_error("did not find '" + signature + "'");
+        }
+        return address;
+    }
+
+    void hook(uintptr_t address, safetyhook::MidHookFn callback) {
+        auto created = SafetyHookMid::create(address, callback, SafetyHookMid::StartDisabled);
+        if (!created) {
+            throw std::runtime_error(std::format("cannot hook {:x}", address - reinterpret_cast<uintptr_t>(GetModuleHandle(nullptr))));
+        }
+        hooks.push_back(std::move(*created));
+    }
+
+    /**
+     * @brief Runs the game logic 30 times a second and draws as many frames as the display shows.
+     *
+     * @details
+     * The unmodified main loop (`FUN_00821960`) runs one update and draws one frame per pass, and passes the refresh
+     * rate's period to the game as its time step. Timers that count updates then run faster the higher the frame rate,
+     * and below 30 FPS the whole game slows down, because the time step is at most 2 (1/30 s).
+     *
+     * With this, a pass of the main loop is one logic step with the time step 2. The frames between two steps are drawn
+     * inside the pass, from the same draw lists. If the PC is too slow, up to 3 steps in a row are not drawn, so the
+     * game keeps its speed. A longer delay, such as loading, is dropped.
+     *
+     * How was this found?
+     * A pass calls five virtual functions of the application object: `+0x18` begins a scene, `+0x1c` updates and draws,
+     * `+0x20` ends the scene and empties the draw lists, `+0x28` presents. Drawing has two halves in `FUN_00584bf0`:
+     * `0x00817d20` walks the game's objects and fills the lists of each canvas, then `FUN_0056bb40` turns the lists into
+     * Direct3D calls. Counters that belong to the game's speed (text, HUD) sit in the first half. The hooks:
+     * - `0x00821ba3`, in the limiter's waiting loop. The period is at `[esp+0x14]` in 1/60000 s, the application object
+     *   at `[esp+0x44]`. At `0x00821be1` ESI becomes the time step.
+     * - `FUN_0056bb40`, called from `0x00584eca` and `0x00584f8a` without arguments.
+     * - `0x00821d63`, Present in the main loop, skipped in a step that is not drawn.
+     * - `0x005cf72f`, where each update flips the two water targets. The one not drawn to is the picture of the frame
+     *   before, so a step that is not drawn must not flip them.
+     * - `0x00821a4a` limits the refresh rate to 150. Only drawing follows it now, so the limit is raised.
+     *
+     * Why it works:
+     * Drawing builds its matrices beside the ones in the lists and never changes the lists: a second call gives the same
+     * picture. In between, `FUN_00815bd0` ends the scene without emptying the lists, and the scene that begins next
+     * takes back what [`DrawState`] saved. Every frame is finished before the game frees the objects it has deleted
+     * (`0x0058504a`). Overlays that age while drawing read the time step, which is the real time since the last frame
+     * for as long as the frame is drawn.
+     *
+     * While `0x01b83e9c` is set, the game runs up to 20 updates per pass to load faster. Such a pass draws once and
+     * nothing waits.
+     */
+    void install() {
+        auto operand = []<typename T>(T*& pointer, uintptr_t address) { pointer = *reinterpret_cast<T**>(address); };
+        try {
+            uintptr_t limiter = find("3B 44 24 18    73 21    8B 54 24 14    2B D0    6B D2 7D");
+            uintptr_t present = find("8B 16    8B 42 28    8B CE    FF D0    8B 5C 24 14");
+            uintptr_t render = find("53    8B 1D ?? ?? ?? ??    56    57    33 F6    8D BB 80 00 00 00");
+            uintptr_t flip = find("8B 83 98 03 00 00    48    83 E0 01    89 83 98 03 00 00    D9 83 60 05 00 00");
+            uintptr_t refreshLimit = find("81 F9 96 00 00 00    76 07    B9 96 00 00 00");
+            uintptr_t timeStep = find("D9 15 ?? ?? ?? ??    D9 1D ?? ?? ?? ??    D9 05 ?? ?? ?? ??    D8 15");
+            uintptr_t end = find("51    E8 ?? ?? ?? ??    E8 ?? ?? ?? ??    83 3D ?? ?? ?? ?? 00    C7 05 ?? ?? ?? ?? 00 00 00 00");
+            // The second call empties the lists: `push ebx; push edi; mov edi, [canvasList]`.
+            uintptr_t emptyLists = Utils::resolveRelative(end + 0x06, 1, 5);
+            game.limiterEnd = limiter + 0x3e;
+            game.presentEnd = present + 0x09;
+            game.flipEnd = flip + 0x10;
+            game.endScene = reinterpret_cast<void(__cdecl*)()>(Utils::resolveRelative(end + 0x01, 1, 5));
+            operand(game.arenaUsed, end + 0x14);
+            operand(canvasList, emptyLists + 0x04);
+            operand(game.timeSteps[0], timeStep + 0x02);
+            operand(game.timeSteps[1], timeStep + 0x08);
+            operand(game.queryCounter, find("8D 44 24 1C    50    FF 15 ?? ?? ?? ??    80 3D") + 0x07);
+            operand(game.renderer, find("8B 35 ?? ?? ?? ??    39 AE 98 00 00 00    0F 85") + 0x02);
+            operand(game.fastForward, find("55    8B EC    83 E4 F8    51    A1 ?? ?? ?? ??    53    56    57    8B F9    BB 14 00 00 00") + 0x08);
+            operand(game.frameMemory, find("A1 ?? ?? ?? ??    8B 48 08    2B 48 0C    89 48 28    3B 48 2C") + 0x01);
+            operand(game.frameCounter, find("FF 05 ?? ?? ?? ??    E8 ?? ?? ?? ??    33 C0    39 05 ?? ?? ?? ??    74 05") + 0x02);
+
+            LARGE_INTEGER frequency;
+            QueryPerformanceFrequency(&frequency);
+            clock.frequency = frequency.QuadPart;
+            clock.stepPeriod = clock.frequency / stepsPerSecond;
+
+            hook(limiter, beginStep);
+            hook(present, [](SafetyHookContext& ctx) {
+                if (clock.skipFrame) {
+                    ctx.eip = game.presentEnd;
+                }
+            });
+            hook(flip, [](SafetyHookContext& ctx) {
+                if (clock.skipFrame) {
+                    ctx.eip = game.flipEnd;
+                }
+            });
+            renderHook = safetyhook::create_inline(render, FixedStep::render, safetyhook::InlineHook::StartDisabled);
+            for (const Channel* channel : channels) {
+                channel->install();
+            }
+
+            bool enabled = renderHook && renderHook.enable();
+            for (SafetyHookMid& mid : hooks) {
+                enabled = enabled && mid.enable();
+            }
+            if (!enabled) {
+                throw std::runtime_error("cannot enable the hooks");
+            }
+            std::string unlimited = "E8 03 00 00";  // 1000
+            Utils::patch(refreshLimit + 0x02, unlimited);
+            Utils::patch(refreshLimit + 0x09, unlimited);
+            spdlog::info("fixedStep : {} steps per second", stepsPerSecond);
+        }
+        catch (const std::exception& e) {
+            hooks.clear();
+            renderHook = {};
+            spdlog::error("fixedStep : {}; the logic still follows the frame rate", e.what());
+        }
+    }
+}

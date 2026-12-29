@@ -1,0 +1,102 @@
+/*
+ * MIT License
+ *
+ * Copyright (c) 2025 Dominik Protasewicz
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
+/**
+ * @file fixed_step.hpp
+ * @brief Runs the game logic at a fixed rate and draws at any rate.
+ *
+ * @details
+ * `fixed_step.cpp` owns the clock and the hooks. What is drawn between two steps is up to the channels, one per
+ * `interp_*.cpp`: each records its values once per step and blends them for each frame.
+ */
+#pragma once
+
+#include "utils.hpp"
+
+namespace FixedStep
+{
+    constexpr i32 stepsPerSecond = 30;                  ///< The logic rate. Every duration below follows from it.
+    constexpr f32 stepTime = 60.0f / stepsPerSecond;    ///< The game's time step, in 1/60 s: 2 is its own maximum.
+
+    /**
+     * @brief One kind of drawn state that is blended between the last two steps.
+     */
+    struct Channel {
+        void (*install)();      ///< Finds and hooks what the channel needs, with [`find`] and [`hook`].
+        void (*capture)();      ///< Once per step, when the draw lists are complete, also when no frame shows the step.
+        /// Before each frame: writes the values for `alpha`, 0 the step before and 1 the last one. `cut` is
+        /// [`cameraCut`], after which the last step has to be drawn as it is.
+        void (*open)(f32 alpha, bool cut);
+        void (*close)();        ///< After each frame: puts the real values back.
+        void (*forget)();       ///< The next step has nothing to do with the last one: drop what was recorded.
+    };
+    extern const Channel cameraChannel;
+    extern const Channel modelChannel;
+    extern const Channel effectChannel;
+    extern const Channel hudChannel;
+
+    /// Whether the camera jumped in the last step. Set by the camera channel's `capture`, which runs first.
+    extern bool cameraCut;
+
+    /**
+     * @brief Finds a signature. Throws if it is missing, which leaves the game as it was: see [`install`].
+     */
+    uintptr_t find(std::string signature);
+
+    /**
+     * @brief Adds a mid-function hook that [`install`] enables together with all others. Throws on failure.
+     */
+    void hook(uintptr_t address, safetyhook::MidHookFn callback);
+
+    /// A field of a game object.
+    template <typename T>
+    T& field(uintptr_t object, uintptr_t offset) {
+        return *reinterpret_cast<T*>(object + offset);
+    }
+
+    /// The first canvas, `[0x01a7eedc]`. The next one is at canvas `+0x4c`.
+    extern uintptr_t* canvasList;
+
+    /**
+     * @brief Calls `visit(canvas, item)` for every entry of the draw lists.
+     *
+     * @details
+     * Item: world matrix at `+0`, record at `+0x84`, draw callback at `+0x94` for a model, else at `+0x80`. The list is an
+     * array at canvas `+0x1f4` with `+0x1fc` entries of `0xa0` bytes. It is complete in `capture` and stays until the
+     * step ends.
+     */
+    template <typename Visit>
+    void forEachItem(Visit&& visit) {
+        for (uintptr_t canvas = *canvasList; canvas != 0; canvas = field<uintptr_t>(canvas, 0x4c)) {
+            for (u32 i = 0; i < field<u32>(canvas, 0x1fc); i++) {
+                visit(canvas, field<uintptr_t>(canvas, 0x1f4) + i * 0xa0);
+            }
+        }
+    }
+
+    /**
+     * @brief Decouples the game logic from the frame rate, or changes nothing if any part of it is not found.
+     */
+    void install();
+}

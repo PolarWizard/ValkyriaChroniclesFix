@@ -73,6 +73,7 @@ namespace Gdiplus {
 
 // Local includes
 #include "utils.hpp"
+#include "fixed_step.hpp"
 
 // Version string
 constexpr std::string VERSION = "2.0.0";
@@ -2885,6 +2886,9 @@ BOOL APIENTRY DllMain(
             fixPictureBlur();
             fixPlayStationPrompts();
             fixDeviceChangeFreeze();
+            if (yml.masterEnable) {
+                FixedStep::install();
+            }
         }
         catch (const std::exception& e) {
             spdlog::error("DllMain : {}; the fixes installed before this point stay active", e.what());

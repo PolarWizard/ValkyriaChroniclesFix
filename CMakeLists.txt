@@ -77,7 +77,15 @@ add_library(${PROJECT_NAME} SHARED)
 include(cmake/Dependencies.cmake)
 
 # Add DLL
-target_sources(${PROJECT_NAME} PRIVATE src/dllmain.cpp src/utils.cpp)
+target_sources(${PROJECT_NAME} PRIVATE
+    src/dllmain.cpp
+    src/utils.cpp
+    src/fixed_step.cpp
+    src/interp_camera.cpp
+    src/interp_models.cpp
+    src/interp_effects.cpp
+    src/interp_hud.cpp
+)
 
 # C++23 for std::format, std::span and designated initializers
 target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_23)
