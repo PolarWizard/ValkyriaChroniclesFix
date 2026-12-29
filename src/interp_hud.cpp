@@ -45,6 +45,13 @@ namespace FixedStep
         using Corner = std::array<f32, 2>;
         using Place = std::array<f32, 3>;
 
+        /// The start of a vertex. What follows, if anything, tells which part of a picture is shown.
+        struct Vertex {
+            Corner corner;
+            f32 depth;
+            std::array<u8, 4> color;    ///< Blue, green, red, alpha.
+        };
+
         /**
          * @brief How far an element may jump in one step and still be blended, in units of the 1280x720 HUD.
          *
@@ -57,9 +64,9 @@ namespace FixedStep
         /// player turns the camera, so there the distance tells nothing.
         constexpr f32 maxWorldJump = 600.0f / stepsPerSecond;
 
-        enum class Kind { sprite, text, lines };
+        enum class Kind { sprite, text, lines, fade };
 
-        /// An entry of a draw list that shows a sprite, a texture, a text or lines.
+        /// An entry of a draw list that shows a sprite, a texture, a text, lines or the fade of the whole screen.
         struct Element {
             uintptr_t item = 0;
             Kind kind = Kind::sprite;           ///< `sprite` also stands for a texture.
@@ -67,7 +74,7 @@ namespace FixedStep
             Corner textPosition{};              ///< The position that is part of the text's vertices.
             Corner moved{};                     ///< The last step's move, with that of the first corner.
             Matrix matrix{}, matrixBefore{};
-            std::vector<Corner> corners, cornersBefore;
+            std::vector<Vertex> vertices, verticesBefore;
         };
 
         /// By object, and by how often the object was drawn before in the same step: the book draws some up to three times.
@@ -90,20 +97,18 @@ namespace FixedStep
             return field<uintptr_t>(*currentCanvas, 0x1f4) + (field<u32>(*currentCanvas, 0x1fc) - 1) * 0xa0;
         }
 
-        /// Calls `visit(corner)` with the x and y of each vertex. A text is moved as a whole.
+        /// Calls `visit(vertex)` for each vertex.
         template <typename Visit>
-        void forEachCorner(const Element& element, Visit&& visit) {
-            if (element.kind == Kind::text) {
-                return;
-            }
+        void forEachVertex(const Element& element, Visit&& visit) {
             uintptr_t list = field<uintptr_t>(element.item, 0x84);
-            if (element.kind == Kind::lines) {
+            bool manyLists = element.kind == Kind::text || element.kind == Kind::lines;
+            if (manyLists) {
                 list = field<uintptr_t>(list, 0x04);
             }
-            for (; list != 0; list = element.kind == Kind::lines ? field<uintptr_t>(list, 0x24) : 0) {
+            for (; list != 0; list = manyLists ? field<uintptr_t>(list, 0x24) : 0) {
                 for (uintptr_t node = field<uintptr_t>(list, 0x1c); node != 0; node = field<uintptr_t>(node, 0x74)) {
                     for (u32 i = 0; i < field<u32>(node, 0x60); i++) {
-                        visit(field<Corner>(field<uintptr_t>(node, 0x5c), i * field<u32>(node, 0x6c)));
+                        visit(field<Vertex>(field<uintptr_t>(node, 0x5c), i * field<u32>(node, 0x6c)));
                     }
                 }
             }
@@ -129,8 +134,8 @@ namespace FixedStep
             f32 jump = 0.0f;
             for (size_t i = 0; i < element.moved.size(); i++) {
                 element.moved[i] = element.matrix[12 + i] - from[12 + i];
-                if (!element.corners.empty() && !before.corners.empty()) {
-                    element.moved[i] += element.corners[0][i] - before.corners[0][i];
+                if (element.kind != Kind::text && !element.vertices.empty() && !before.vertices.empty()) {
+                    element.moved[i] += element.vertices[0].corner[i] - before.vertices[0].corner[i];
                 }
                 jump = (std::max)(jump, (std::min)(std::abs(element.moved[i]), std::abs(element.moved[i] - before.moved[i])));
             }
@@ -138,21 +143,27 @@ namespace FixedStep
                 return;
             }
             element.matrixBefore = from;
-            if (element.corners.size() == before.corners.size()) {
-                element.cornersBefore = before.corners;
+            if (element.vertices.size() == before.vertices.size()) {
+                element.verticesBefore = before.vertices;
             }
         }
 
         void capture() {
             for (auto& [key, element] : walked) {
                 element.matrixBefore = element.matrix = field<Matrix>(element.item, 0);
-                forEachCorner(element, [&](Corner& corner) { element.corners.push_back(corner); });
-                element.cornersBefore = element.corners;
+                forEachVertex(element, [&](Vertex& vertex) { element.vertices.push_back(vertex); });
+                element.verticesBefore = element.vertices;
                 if (auto place = places.find(key.first); place != places.end()) {
                     element.place = place->second;
                 }
                 if (auto before = drawn.find(key); before != drawn.end()) {
                     connect(element, before->second);
+                }
+                else if (element.kind == Kind::fade && !drawn.empty()) {
+                    // The game does not draw a clear fade. One that begins opaque has to hide everything at once.
+                    for (Vertex& vertex : element.verticesBefore) {
+                        vertex.color[3] = vertex.color[3] == 255 ? 255 : 0;
+                    }
                 }
             }
             drawn = std::move(walked);
@@ -167,9 +178,14 @@ namespace FixedStep
                     field<Matrix>(element.item, 0)[i] = element.matrix[i] + back * (element.matrixBefore[i] - element.matrix[i]);
                 }
                 size_t n = 0;
-                forEachCorner(element, [&](Corner& corner) {
-                    for (size_t i = 0; i < corner.size(); i++) {
-                        corner[i] = element.corners[n][i] + back * (element.cornersBefore[n][i] - element.corners[n][i]);
+                forEachVertex(element, [&](Vertex& vertex) {
+                    const Vertex& last = element.vertices[n];
+                    const Vertex& before = element.verticesBefore[n];
+                    for (size_t i = 0; i < last.corner.size() && element.kind != Kind::text; i++) {
+                        vertex.corner[i] = last.corner[i] + back * (before.corner[i] - last.corner[i]);
+                    }
+                    for (size_t i = 0; i < last.color.size(); i++) {
+                        vertex.color[i] = static_cast<u8>(last.color[i] + back * (before.color[i] - last.color[i]) + 0.5f);
                     }
                     n++;
                 });
@@ -195,17 +211,21 @@ namespace FixedStep
          * ends of a line, the selected unit's at `+0x90`, into vertices. The hook is at `0x0047ad20`, behind the call that
          * adds the entry.
          *
+         * The fade of the whole screen is a rectangle that `FUN_00616df0` adds to the list. The hook is at `0x00616f2a`,
+         * behind the call that does it, with the canvas in ESI.
+         *
          * `FUN_0058d1b0` projects unit markers and small HP bars (EBX). The hook at `0x0058d22f` is at its end: the place in
          * the world is at `+0xc0`, the result at `+0x80`, the sprite at `+0x9c`. Behind the camera the result is (0, 0).
          *
          * Why it works:
-         * The object is the same in every step, so it tells which entries belong together. Drawing reads the matrix at
-         * entry `+0` and, except for text, the vertices of the nodes at record `+0x1c`, which are copies made for this
-         * one entry. The record of lines has lists of nodes, the first at `+0x04` and the next at list `+0x24`. Panels
+         * The object is the same in every step, so it tells which entries belong together. Drawing reads the matrix at entry
+         * `+0` and the vertices of the nodes at record `+0x1c`, which are copies made for this one entry. The record of a
+         * text or of lines (`FUN_0080f2b0`) has lists of nodes, the first at `+0x04` and the next at list `+0x24`. Panels
          * slide by an animation that moves the vertices, markers and icons by their matrix. A text has its position
-         * (`GnuText+0x24`) in its vertices, so its matrix is moved by the difference. All of this is in the HUD's own units
-         * before the centred 16:9 box is applied, so it is the same at any aspect ratio. Colors and pictures are not
-         * blended: a number changes at once.
+         * (`GnuText+0x24`) in its vertices, so its matrix is moved by the difference and the vertices stay. All of this is in
+         * the HUD's own units before the centred 16:9 box is applied, so it is the same at any aspect ratio. The colour of a
+         * vertex is at `+0x0c` and is blended too, so panels, texts and the screen fade evenly. Pictures are not blended: a
+         * number changes at once.
          *
          * A few textures are drawn from vertices on the stack or from a constant, so only their order tells them apart.
          * If one goes, the next one slides to its place within a step.
@@ -219,6 +239,7 @@ namespace FixedStep
             uintptr_t texture = find("89 B0 84 00 00 00    8B 14 BD ?? ?? ?? ??    0B 90 88 00 00 00    57    89 90 88 00 00 00    B9 03");
             uintptr_t text = find("83 C4 04    6A 03    E8 ?? ?? ?? ??    83 C4 04    33 F6    BF 28 40 00 00");
             uintptr_t lines = find("83 C4 04    6A 03    E8 ?? ?? ?? ??    8B 44 24 60    83 C4 04    33 D2");
+            uintptr_t fade = find("8D 45 A0    6A 07    50    E8 ?? ?? ?? ??    8B 86 E0 01 00 00") + 0x0b;
             uintptr_t project = find("D9 9B 84 00 00 00    5B    8B E5    5D    C3") + 0x06;
             uintptr_t textEnd = find("8B 7D 08    C7 07 ?? ?? ?? ??    33 D2") + 0x03;
             // The call before `text` starts with `push ebx; push ebp; mov ebp, [esp+0xc]; push edi; mov edi, [currentCanvas]`.
@@ -239,6 +260,11 @@ namespace FixedStep
             hook(lines, [](SafetyHookContext& ctx) {
                 if (ctx.eax != 0) {
                     add(ctx.ebx, { .item = lastItem(), .kind = Kind::lines, .place = field<Place>(ctx.ebx, 0x90) });
+                }
+            });
+            hook(fade, [](SafetyHookContext& ctx) {
+                if (ctx.eax != 0) {
+                    add(ctx.esi, { .item = lastItem(), .kind = Kind::fade });
                 }
             });
             hook(project, [](SafetyHookContext& ctx) {

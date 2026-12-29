@@ -44,6 +44,7 @@ namespace FixedStep
     namespace
     {
         constexpr i32 maxSteps = 4;     ///< Steps per drawn frame at most. A longer debt is dropped.
+        constexpr u32 fullStep = 60000 / stepsPerSecond;    ///< The time step in 1/1000 of 1/60 s, as the main loop has it.
         constexpr std::array channels { &cameraChannel, &modelChannel, &effectChannel, &hudChannel, &inputChannel };
 
         std::vector<SafetyHookMid> hooks;
@@ -58,6 +59,7 @@ namespace FixedStep
             u32* arenaUsed = nullptr;               ///< `0x01a7f268`: bytes used of the draw arena.
             u32* frameCounter = nullptr;            ///< `0x01a7f28c`: its lowest bit picks one of two vertex buffers.
             u32* fastForward = nullptr;             ///< `0x01b83e9c`: up to 20 updates per pass, while loading.
+            uintptr_t* fade = nullptr;              ///< `0x01a3ba74`: `VlSimpleFade`, the fade of the whole screen.
             std::array<f32*, 2> timeSteps{};        ///< `0x01a7c5ac` and `0x01a79cdc`.
             uintptr_t app = 0;                      ///< The main loop's application object.
             uintptr_t limiterEnd = 0;               ///< `0x00821be1`: behind the limiter's waiting loop.
@@ -75,7 +77,7 @@ namespace FixedStep
             i64 lastFrame = 0;      ///< When the frame before it was due.
             bool skipFrame = false; ///< The running step is not presented.
             bool recorded = false;  ///< The channels recorded the last step.
-            bool blank = false;     ///< The last step drew at most one picture: a black screen, a logo or a movie.
+            u32 shortestStep = fullStep;    ///< The next step may be as short as this, if a frame is.
         } clock;
 
         i64 now() {
@@ -114,6 +116,25 @@ namespace FixedStep
                     Sleep(1);
                 }
             }
+        }
+
+        /**
+         * @brief How short the next step may be, by what the last one has drawn.
+         *
+         * @details
+         * With at most one picture there is nothing to blend: a black screen, a logo or a movie. A step is one frame then.
+         * Behind an opaque fade the game counts updates before it goes on, and nothing can be seen. The steps are as long as
+         * at 60 FPS then. A fade that is not at its usual depth (`+0x88`, usually `+0x90`) may be behind a text or a picture.
+         */
+        u32 shortestStep() {
+            u32 items = 0;
+            forEachItem([&items](uintptr_t, uintptr_t) { items++; });
+            if (items <= 1) {
+                return 0;
+            }
+            uintptr_t fade = *game.fade;
+            bool hidden = fade != 0 && field<u32>(fade, 0x94) >= 0xff000000 && field<f32>(fade, 0x88) == field<f32>(fade, 0x90);
+            return hidden ? (std::min)(fullStep, 1000u) : fullStep;
         }
 
         /// Calls a virtual function of the application object.
@@ -174,8 +195,7 @@ namespace FixedStep
             i64 time = now();
             game.app = field<uintptr_t>(ctx.esp, 0x44);
             u32 frameTime = field<u32>(ctx.esp, 0x14);      // in 1/1000 of 1/60 s, like the time step
-            u32 passTime = 60000 / stepsPerSecond;
-            i64 passPeriod = clock.stepPeriod;
+            u32 passTime = (std::min)(fullStep, (std::max)(frameTime, clock.shortestStep));
             clock.framePeriod = frameTime * clock.frequency / 60000;
             bool loading = *game.fastForward != 0;
             if (loading || !clock.recorded) {
@@ -184,10 +204,6 @@ namespace FixedStep
                 }
             }
             clock.recorded = false;
-            if (clock.blank && frameTime < passTime) {
-                passTime = frameTime;
-                passPeriod = clock.framePeriod;
-            }
 
             if (loading) {
                 clock.frameDue = time;
@@ -199,7 +215,7 @@ namespace FixedStep
             if (loading || clock.frameDue - clock.stepDue >= maxSteps * clock.stepPeriod) {
                 clock.stepDue = clock.frameDue;
             }
-            clock.stepDue += passPeriod;
+            clock.stepDue += passTime * clock.frequency / 60000;
             clock.skipFrame = clock.stepDue <= clock.frameDue;
             waitUntil(clock.frameDue - clock.frequency * 3 / 1000);
 
@@ -209,12 +225,13 @@ namespace FixedStep
 
         /// Draws the lists once, as they are at `clock.frameDue`.
         void drawFrame() {
-            f32 period = static_cast<f32>(clock.stepPeriod);
-            f32 sinceLast = static_cast<f32>(clock.frameDue - clock.lastFrame) / period;
-            f32 alpha = std::clamp(1.0f - static_cast<f32>(clock.stepDue - clock.frameDue) / period, 0.0f, 1.0f);
+            f32 step = *game.timeSteps[0];  // of the running step, which can be a shorter one
+            f32 ticks = static_cast<f32>(clock.frequency) / 60.0f;
+            f32 sinceLast = static_cast<f32>(clock.frameDue - clock.lastFrame) / ticks;
+            f32 alpha = std::clamp(1.0f - static_cast<f32>(clock.stepDue - clock.frameDue) / (step * ticks), 0.0f, 1.0f);
             clock.lastFrame = clock.frameDue;
 
-            setTimeSteps((std::min)(sinceLast, static_cast<f32>(maxSteps)) * stepTime);
+            setTimeSteps((std::min)(sinceLast, maxSteps * stepTime));
             for (const Channel* channel : channels) {
                 channel->open(alpha, cameraCut);
             }
@@ -222,7 +239,7 @@ namespace FixedStep
             for (const Channel* channel : channels | std::views::reverse) {
                 channel->close();
             }
-            setTimeSteps(stepTime);
+            setTimeSteps(step);
         }
 
         /**
@@ -233,9 +250,7 @@ namespace FixedStep
          * and presents it.
          */
         void __cdecl render() {
-            u32 items = 0;
-            forEachItem([&items](uintptr_t, uintptr_t) { items++; });
-            clock.blank = items <= 1;
+            clock.shortestStep = shortestStep();
             for (const Channel* channel : channels) {
                 channel->capture();
             }
@@ -318,8 +333,8 @@ namespace FixedStep
      * for as long as the frame is drawn.
      *
      * While `0x01b83e9c` is set, the game runs up to 20 updates per pass to load faster. Such a pass draws once and
-     * nothing waits. Before and after, some steps on a black screen only count up to the next stage. While at most one
-     * picture is drawn there is nothing to blend, so a pass is one frame then, as in the unmodified game.
+     * nothing waits. Before and after, some steps on a black screen only count up to the next stage. They are shorter, see
+     * [`shortestStep`]. The fade is found in the update of `VlSimpleMovie` (`0x00607599`): its colour is at `+0x94`.
      */
     void install() {
         auto operand = []<typename T>(T*& pointer, uintptr_t address) { pointer = *reinterpret_cast<T**>(address); };
@@ -344,6 +359,7 @@ namespace FixedStep
             operand(game.queryCounter, find("8D 44 24 1C    50    FF 15 ?? ?? ?? ??    80 3D") + 0x07);
             operand(game.renderer, find("8B 35 ?? ?? ?? ??    39 AE 98 00 00 00    0F 85") + 0x02);
             operand(game.fastForward, find("55    8B EC    83 E4 F8    51    A1 ?? ?? ?? ??    53    56    57    8B F9    BB 14 00 00 00") + 0x08);
+            operand(game.fade, find("8B 87 B4 02 00 00    83 E8 00    8B 0D ?? ?? ?? ??    56    8B 35") + 0x0b);
             operand(game.frameMemory, find("A1 ?? ?? ?? ??    8B 48 08    2B 48 0C    89 48 28    3B 48 2C") + 0x01);
             operand(game.frameCounter, find("FF 05 ?? ?? ?? ??    E8 ?? ?? ?? ??    33 C0    39 05 ?? ?? ?? ??    74 05") + 0x02);
 
