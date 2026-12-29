@@ -2824,6 +2824,44 @@ void fixDeviceChangeFreeze() {
 }
 
 /**
+ * @brief Brings music and voices back when the window was in the background for only a moment.
+ *
+ * @details
+ * The game pauses all streamed sound when its window loses the focus. If it had the focus back within about 0.05 s at
+ * 60 FPS, or 0.1 s with 30 steps per second, the sound stayed paused until the next, longer loss. A unit whose voice
+ * line was paused like that never started its turn, because the game waits for the line to end.
+ *
+ * How was this found?
+ * The window procedure (`FUN_00820c20`) pauses the sound at `WM_ACTIVATEAPP`, but does not resume it. The main loop
+ * (`FUN_00821960`) does that, if the flag `0x0176f1a6` is 0. It clears the flag only after three passes in the
+ * background, when it stops the game.
+ *
+ * Why it works:
+ * The hook sets the flag at every `WM_ACTIVATEAPP`. It is 0 when the window is active, so the next pass resumes the
+ * sound. It is 1 when the window is not, so a focus that comes and goes within one pass, for example while the game
+ * loads, does not start the sound in the background.
+ *
+ * @return void
+ */
+void fixFocusSound() {
+    static u8* soundResumed = nullptr;
+    // `cmp ebp, 1; je; cmp ebp, 2; je; mov byte [windowActive], 0`. ebp is the message's wParam.
+    Utils::SignatureHook hook {
+        .tag = __func__,
+        .signature = "83 FD 01    74 ??    83 FD 02    74 ??    C6 05 ?? ?? ?? ?? 00"
+    };
+    if (yml.masterEnable) {
+        // The main loop in the background: `push 10; call [Sleep]; mov byte [soundResumed], 0; jmp`.
+        soundResumed = resolveOperand<u8>("6A 0A    FF 15 ?? ?? ?? ??    C6 05 ?? ?? ?? ?? 00    E9", 0x0A);
+    }
+    Utils::injectHook(soundResumed != nullptr, module, hook,
+        [](SafetyHookContext& ctx) {
+            *soundResumed = ctx.ebp != WA_ACTIVE && ctx.ebp != WA_CLICKACTIVE;
+        }
+    );
+}
+
+/**
  * @brief Entry point for a DLL, called by the system when the DLL is loaded or unloaded.
  *
  * @details
@@ -2886,6 +2924,7 @@ BOOL APIENTRY DllMain(
             fixPictureBlur();
             fixPlayStationPrompts();
             fixDeviceChangeFreeze();
+            fixFocusSound();
             if (yml.masterEnable) {
                 FixedStep::install();
             }

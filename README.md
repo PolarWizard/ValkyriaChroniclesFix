@@ -21,6 +21,8 @@ Adds support for ultrawide resolutions and additional features.
   - Only in a window or borderless
 - Plugging in or removing a USB stick no longer freezes the game
   - A controller still causes a very short pause
+- Music and voices come back when you leave the game's window for only a moment
+  - Without the mod they can stay silent, and the next unit may never start its turn
 - PlayStation button prompts for DualShock 4 and DualSense
   - Turn Steam Input off and set up the controller in the game's launcher
   - Share, Options, L3 and R3 still show as numbers
