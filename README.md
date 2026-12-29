@@ -9,6 +9,7 @@ Adds support for ultrawide resolutions and additional features.
 - Support for ultrawide resolutions
 - Borderless fullscreen
 - Centered 16:9 HUD
+- Shots spread as widely at every resolution as at 1280x720, so weapons are less accurate at high resolutions than without the mod
 - Units evade shots at every resolution, not only at 1280x720
 - The command map cursor selects units as easily at high resolutions as at 1280x720
 - Sharper picture: removes a slight blur the game puts over everything, text included

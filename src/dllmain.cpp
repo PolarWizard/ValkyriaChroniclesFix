@@ -1043,6 +1043,44 @@ void fixEvasion() {
 }
 
 /**
+ * @brief Spreads shots as widely at every resolution as at 1280x720.
+ *
+ * @details
+ * `FUN_00492d00` turns each shot that flies straight by a random angle. `FUN_00493070` gives it the spread radius,
+ * the weapon's radius reduced by the shooter's accuracy, in the HUD's 1280x720 units: `FUN_004fe420` sizes the
+ * aiming circle with the same formula. The function then picks a random point inside that radius around the screen
+ * center (`HyScreen +0x60`/`+0x64`) and unprojects it into the shot's direction, but both of these work in pixels.
+ * The angle shrinks as the resolution grows: a radius of 100 is at most 7.4 degrees at 1280x720 and 2.5 degrees at
+ * 3840x2160 (vertical FOV 50).
+ *
+ * SlgUnitStateAttack, SlgUnitStateIntercept (both `FUN_004bf020`) and SlgUnitStateAttackVehicle (`FUN_004c2170`,
+ * `FUN_004c24c0`) call it for every bullet and shell, whichever side fires. Grenades, explosive tank shells, mortar
+ * lances and flames do not use it.
+ *
+ * How was this found?
+ * The function logs "[ORDER_LOG]: Shot Radius(%f) Chg(%f => %f)".
+ *
+ * Why it works:
+ * The hook sits right after the radius is stored and scales it from 720 lines to `DisplayHeight`. The unprojection
+ * uses the vertical FOV for both axes, so one factor is right for every aspect ratio, with or without the centered HUD.
+ * Without it the aiming circle is drawn stretched on ultrawide, but the shots still spread in a true circle.
+ *
+ * @return void
+ */
+void fixShotSpread() {
+    Utils::SignatureHook hook {
+        .tag = __func__,
+        .signature = "D9 5C 24 1C    8B 3D ?? ?? ?? ??    83 C4 08    85 FF    74 ??    8B 8F D0 01 00 00",
+        .offset = 4
+    };
+    Utils::injectHook(yml.masterEnable && engine.displaySize != nullptr, module, hook,
+        [](SafetyHookContext& ctx) {
+            *reinterpret_cast<f32*>(ctx.esp + 0x1C) *= engine.displaySize[1] / 720.0f;
+        }
+    );
+}
+
+/**
  * @brief Keeps the command mode eye marks where a 16:9 screen puts them.
  *
  * @details
@@ -2589,6 +2627,7 @@ BOOL APIENTRY DllMain(
             fixFades();
             fixHudMarkers();
             fixEvasion();
+            fixShotSpread();
             fixEyeMarks();
             fixHudModels();
             fixRadar();
