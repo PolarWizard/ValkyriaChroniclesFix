@@ -18,6 +18,8 @@ Adds support for ultrawide resolutions and additional features.
 - PlayStation button prompts for DualShock 4 and DualSense
   - Turn Steam Input off and set up the controller in the game's launcher
   - Share, Options, L3 and R3 still show as numbers
+- Plugging in or removing a USB stick no longer freezes the game
+  - A controller still causes a very short pause
 - Large Address Aware (4 GB patch, applied automatically)
 
 ## Build and Install

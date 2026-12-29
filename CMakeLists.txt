@@ -97,6 +97,7 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
     spdlog::spdlog
     yaml-cpp
     gdiplus
+    cfgmgr32
 )
 
 if(INSTALL_PATH_OK)

@@ -49,9 +49,11 @@
 
 // System includes
 #include <windows.h>
+#include <cfgmgr32.h>
 #include <string>
 #include <filesystem>
 #include <fstream>
+#include <format>
 #include <cstdint>
 #include <cmath>
 #include <numbers>
@@ -2653,6 +2655,107 @@ void fixPlayStationPrompts() {
 }
 
 /**
+ * @brief Lists the input devices (HID) that are plugged in now.
+ *
+ * @return std::string The device paths in upper case, each ends with a null, or an empty string if Windows gave no list.
+ */
+std::string listInputDevices() {
+    GUID hid{ 0x4D1E55B2, 0xF16F, 0x11CF, { 0x88, 0xCB, 0x00, 0x11, 0x11, 0x00, 0x00, 0x30 } };  // GUID_DEVINTERFACE_HID
+    std::string list;
+    CONFIGRET result;
+    do {
+        ULONG size = 0;
+        result = CM_Get_Device_Interface_List_SizeA(&size, &hid, nullptr, CM_GET_DEVICE_INTERFACE_LIST_PRESENT);
+        if (result != CR_SUCCESS) {
+            return {};
+        }
+        list.resize(size);
+        result = CM_Get_Device_Interface_ListA(&hid, nullptr, list.data(), size, CM_GET_DEVICE_INTERFACE_LIST_PRESENT);
+    } while (result == CR_BUFFER_SMALL);  // A device was plugged in between the two calls.
+    if (result != CR_SUCCESS) {
+        return {};
+    }
+    CharUpperBuffA(list.data(), static_cast<DWORD>(list.size()));
+    return list;
+}
+
+/**
+ * @brief Stops the game from freezing at device changes that bring no input device, such as a USB stick.
+ *
+ * @details
+ * Windows tells every window that some device changed (`WM_DEVICECHANGE`), and the game also asks for a message about
+ * each USB device that comes or goes (`FUN_00820b00`). For each of these messages the game sets up DirectInput again
+ * and looks for controllers, on the thread that also handles its window: about 0.12 s, plus about 0.2 s for each
+ * controller DirectInput finds.
+ *
+ * How was this found?
+ * The window procedure (`FUN_00820c20`) sets the flag `0x01b83e27` and the next input update (`FUN_00823390`) then
+ * calls `FUN_008229e0`. Timed in the game, 0.12 s are DirectInput's `EnumDevices`. The time for each controller is
+ * `FUN_00822660`, which asks WMI for all devices of the PC to see if the controller is an XInput one. Those have `IG_`
+ * in their id and the game skips them, because it reads them through XInput.
+ *
+ * Why it works:
+ * - Every controller DirectInput can find is in Windows' list of input devices, which takes about 0.2 ms to read. The
+ *   first hook keeps the list from before each search. The second hides a message from the game's test (`eax` is its
+ *   `wParam`) if the list is still the same, so a new controller, mouse or keyboard is still found as before.
+ * - The paths in that list have the same ids as WMI's answer, so the third hook looks there instead.
+ *
+ * What is left is one `EnumDevices` for each change of that list. A device with several entries can cause more than one.
+ *
+ * Without a list the game does all of it its own way.
+ *
+ * Known limit: a DirectInput controller that goes and comes back before the game reads its messages, for example while
+ * the PC wakes from sleep, counts as unchanged. The game then keeps its old device and only acquires it again
+ * (`FUN_00822070`). If that ever loses a controller, compare arrival times too.
+ *
+ * @return void
+ */
+void fixDeviceChangeFreeze() {
+    static std::string devices;     // The input devices at the game's last search for controllers.
+    static SafetyHookInline isXInputHook;
+    Utils::SignatureHook searchHook {
+        .tag = "fixDeviceChangeFreeze (search)",
+        .signature = "53    55    8B 6C 24 0C    6A 00    8D 9E 00 24 00 00"
+    };
+    Utils::SignatureHook messageHook {
+        .tag = "fixDeviceChangeFreeze (message)",
+        .signature = "8B C5    83 E8 07    74 0C    2D F9 7F 00 00    74 05    83 E8 04    75 07    C6 05",
+        .offset = 2
+    };
+    Utils::SignatureHook xinputHook {
+        .tag = "fixDeviceChangeFreeze (XInput)",
+        .signature = "81 EC 88 00 00 00    53    55    56    57    33 DB    6A 4C"
+    };
+    bool enable = yml.masterEnable;
+    Utils::injectHook(enable, module, searchHook,
+        [](SafetyHookContext& ctx) {
+            devices = listInputDevices();
+        }
+    );
+    Utils::injectHook(enable, module, messageHook,
+        [](SafetyHookContext& ctx) {
+            if (!devices.empty() && devices == listInputDevices()) {
+                ctx.eax = 0;
+            }
+        }
+    );
+    // The product id is in the high word, the vendor id in the low word.
+    auto isXInput = +[](const u32* product) -> i32 {
+        if (devices.empty()) {
+            return isXInputHook.ccall<i32>(product);
+        }
+        std::string id = std::format("VID_{:04X}&PID_{:04X}", *product & 0xFFFF, *product >> 16);
+        for (const char* path = devices.c_str(); *path != '\0'; path += strlen(path) + 1) {
+            if (strstr(path, id.c_str()) != nullptr && strstr(path, "IG_") != nullptr) {
+                return 1;
+            }
+        }
+        return 0;
+    };
+    Utils::injectInlineHook(enable, module, xinputHook, isXInputHook, isXInput);
+}
+
+/**
  * @brief Entry point for a DLL, called by the system when the DLL is loaded or unloaded.
  *
  * @details
@@ -2713,6 +2816,7 @@ BOOL APIENTRY DllMain(
             fixEffects2d();
             fixPictureBlur();
             fixPlayStationPrompts();
+            fixDeviceChangeFreeze();
         }
         catch (const std::exception& e) {
             spdlog::error("DllMain : {}; the fixes installed before this point stay active", e.what());
