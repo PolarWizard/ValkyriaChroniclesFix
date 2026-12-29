@@ -165,9 +165,6 @@ namespace {
     /// Target of the `fld [DisplayWidth]` operands redirected by `fixTextLayout`; holds W169.
     f32 width169Operand = 0.0f;
 
-    /// Return address of the `FUN_00610430` call in the unit avoidance check `FUN_004da1f0`.
-    uintptr_t avoidanceReturn = 0;
-
     /// UI screen table y scale `boxH / 720`; the x scale `boxW / 1280` is the float right before it.
     f32* uiTableScaleY = nullptr;
     /// The save/load overlay's helper that draws an untextured black pixel quad: (x, y, w, h, z, alpha).
@@ -896,11 +893,8 @@ void fixFades() {
  * `x / sx` is only the inverse of the 2D mapping while the 2D offset cancels against the screen center,
  * which holds for the stock table. With the centered HUD the marker lands `(W - W169) / 2` too far right.
  *
- * One caller of `FUN_00610430` is not a marker: the unit avoidance check `FUN_004da1f0` subtracts
- * `(DisplayWidth / 2, DisplayHeight / 2)` pixels from the virtual result and compares the distance against a
- * pixel radius, mixing units. For that caller (recognized by its return address) the hook instead keeps the
- * value the check sees on a 16:9 screen of the same height: `sX' = sX - D + sx * D`, so that
- * `sX' / sx - W / 2 = sX169 / sx - W169 / 2`.
+ * The unit evasion check `FUN_004da1f0` also projects through `FUN_00610430` and gets the same virtual position,
+ * which `fixEvasion` relies on.
  *
  * How was this found?
  * Both divisions read the HyScreen's 2D x scale at `+0x88` (`fdiv [eax+0x88]` / `fdiv [edi+0x88]`) right
@@ -931,14 +925,6 @@ void fixHudMarkers() {
             *reinterpret_cast<f32*>(ctx.esp + 0x18) -= hudOffset();
         }
     );
-    if (enable) {
-        std::string avoidanceSig = "8D B5 60 FF FF FF    E8 ?? ?? ?? ??    D9 85 64 FF FF FF    D8 65 B4";
-        uintptr_t addr = Utils::patternScan(module.address, avoidanceSig);
-        avoidanceReturn = addr != 0 ? addr + 0x0B : 0;
-        if (addr == 0) {
-            LOG("fixHudMarkers (avoidance) : Did not find '{}'", avoidanceSig);
-        }
-    }
     Utils::injectHook(enable, module, projectHook,
         [](SafetyHookContext& ctx) {
             if (!screen.hudCentred) {
@@ -948,14 +934,46 @@ void fixHudMarkers() {
             f32 offx = *reinterpret_cast<f32*>(ctx.edi + 0x80);
             f32 sx = *reinterpret_cast<f32*>(ctx.edi + 0x88);
             f32 halfWidth = screen.width / 2.0f;
-            f32 shift = sx * (offx - halfWidth) + halfWidth;
-            f32& x = *reinterpret_cast<f32*>(ctx.esi);
-            if (*reinterpret_cast<uintptr_t*>(ctx.ebp + 4) == avoidanceReturn) {
-                x += (sx - 1.0f) * shift;
-            }
-            else {
-                x -= shift;
-            }
+            *reinterpret_cast<f32*>(ctx.esi) -= sx * (offx - halfWidth) + halfWidth;
+        }
+    );
+}
+
+/**
+ * @brief Lets units evade aimed shots at every resolution, as they do at 1280x720.
+ *
+ * @details
+ * When a shot is fired, `FUN_004da1f0` goes through the units and lets those near the aim roll for evasion. A unit
+ * is near when its distance from the screen center is at most `radius * focal / depth + spread`, where `spread`
+ * is the radius of the aiming circle. The units of these values only agree at 1280x720:
+ * - The unit's position comes from `FUN_00610430` in the HUD's virtual 1280x720 space.
+ * - The screen center is `(DisplayWidth / 2, DisplayHeight / 2)`, in pixels.
+ * - `focal` is `DisplayHeight / (2 * tan(fov / 2))` (`FUN_0040f670`), in pixels.
+ * - `spread` is virtual: `FUN_004fe420` hands the same value to the aiming circle.
+ *
+ * At 3840x2160 a unit exactly under the crosshair counts as 1469 units away from it. Only a unit so close that it
+ * fills the view passes, so evasion seems to stop working beyond some distance.
+ *
+ * How was this found?
+ * The function logs "Avoidance success! unit_id:%d".
+ *
+ * Why it works:
+ * The hook sits after all of these values are stored and before the loop over the units. It replaces the center
+ * with the virtual one, (640, 360), and scales `focal` to 720 lines, so the check computes what it does at 1280x720.
+ *
+ * @return void
+ */
+void fixEvasion() {
+    Utils::SignatureHook hook {
+        .tag = __func__,
+        .signature = "D8 7D EC    D9 E8    DE E1    D8 4D E8    D9 5D EC    E8 ?? ?? ?? ??    33 F6",
+        .offset = 0x0D
+    };
+    Utils::injectHook(yml.masterEnable && engine.displaySize != nullptr, module, hook,
+        [](SafetyHookContext& ctx) {
+            *reinterpret_cast<f32*>(ctx.ebp - 0x40) = 640.0f;
+            *reinterpret_cast<f32*>(ctx.ebp - 0x4C) = 360.0f;
+            *reinterpret_cast<f32*>(ctx.ebp - 0x50) *= 720.0f / engine.displaySize[1];
         }
     );
 }
@@ -2293,6 +2311,7 @@ BOOL APIENTRY DllMain(
             fixFullscreenBackgrounds();
             fixFades();
             fixHudMarkers();
+            fixEvasion();
             fixEyeMarks();
             fixHudModels();
             fixRadar();

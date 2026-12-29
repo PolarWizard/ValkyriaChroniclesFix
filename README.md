@@ -9,6 +9,7 @@ Adds support for ultrawide resolutions and additional features.
 - Support for ultrawide resolutions
 - Borderless fullscreen
 - Centered 16:9 HUD
+- Units evade shots at every resolution, not only at 1280x720
 - Large Address Aware (4 GB patch, applied automatically)
 
 ## Build and Install
