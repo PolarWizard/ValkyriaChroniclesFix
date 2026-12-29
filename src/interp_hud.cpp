@@ -27,15 +27,240 @@
  * @brief Draws the HUD between the last two logic steps.
  */
 
+#include <algorithm>
+#include <array>
+#include <climits>
+#include <cmath>
+#include <map>
+#include <optional>
+#include <vector>
+
 #include "fixed_step.hpp"
 
 namespace FixedStep
 {
+    namespace
+    {
+        using Matrix = std::array<f32, 16>;     ///< Row vectors: the position is in elements 12 to 14.
+        using Corner = std::array<f32, 2>;
+        using Place = std::array<f32, 3>;
+
+        /**
+         * @brief How far an element may jump in one step and still be blended, in units of the 1280x720 HUD.
+         *
+         * @details
+         * A portrait that takes the place of another one jumps. What goes on moving as in the step before does not.
+         */
+        constexpr f32 maxJump = 100.0f;
+
+        /// The same for what stands at a place in the world, in the world's units. On the screen it moves as fast as the
+        /// player turns the camera, so there the distance tells nothing.
+        constexpr f32 maxWorldJump = 600.0f / stepsPerSecond;
+
+        enum class Kind { sprite, text, lines };
+
+        /// An entry of a draw list that shows a sprite, a texture, a text or lines.
+        struct Element {
+            uintptr_t item = 0;
+            Kind kind = Kind::sprite;           ///< `sprite` also stands for a texture.
+            std::optional<Place> place;         ///< Where it is in the world, if the game projects it.
+            Corner textPosition{};              ///< The position that is part of the text's vertices.
+            Corner moved{};                     ///< The last step's move, with that of the first corner.
+            Matrix matrix{}, matrixBefore{};
+            std::vector<Corner> corners, cornersBefore;
+        };
+
+        /// By object, and by how often the object was drawn before in the same step: the book draws some up to three times.
+        using Elements = std::map<std::pair<uintptr_t, u32>, Element>;
+
+        Elements walked;                        ///< Collected while the game fills the draw lists.
+        Elements drawn;                         ///< Of the last step.
+        std::map<uintptr_t, Place> places;      ///< The markers projected in this step, by sprite.
+        uintptr_t* currentCanvas = nullptr;     ///< `0x01a7eed8`.
+
+        void add(uintptr_t object, const Element& element) {
+            u32 turn = 0;
+            while (!walked.try_emplace({ object, turn }, element).second) {
+                turn++;
+            }
+        }
+
+        /// The entry that was added last.
+        uintptr_t lastItem() {
+            return field<uintptr_t>(*currentCanvas, 0x1f4) + (field<u32>(*currentCanvas, 0x1fc) - 1) * 0xa0;
+        }
+
+        /// Calls `visit(corner)` with the x and y of each vertex. A text is moved as a whole.
+        template <typename Visit>
+        void forEachCorner(const Element& element, Visit&& visit) {
+            if (element.kind == Kind::text) {
+                return;
+            }
+            uintptr_t list = field<uintptr_t>(element.item, 0x84);
+            if (element.kind == Kind::lines) {
+                list = field<uintptr_t>(list, 0x04);
+            }
+            for (; list != 0; list = element.kind == Kind::lines ? field<uintptr_t>(list, 0x24) : 0) {
+                for (uintptr_t node = field<uintptr_t>(list, 0x1c); node != 0; node = field<uintptr_t>(node, 0x74)) {
+                    for (u32 i = 0; i < field<u32>(node, 0x60); i++) {
+                        visit(field<Corner>(field<uintptr_t>(node, 0x5c), i * field<u32>(node, 0x6c)));
+                    }
+                }
+            }
+        }
+
+        /// Whether something in the world went to another place, or passed from or to behind the camera.
+        bool changedPlace(const Element& element, const Element& before) {
+            if (!element.place || !before.place) {
+                return element.place.has_value() != before.place.has_value();
+            }
+            const Place& a = *element.place;
+            const Place& b = *before.place;
+            return std::hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) > maxWorldJump;
+        }
+
+        /// Sets where `element` was a step ago, or leaves it where it is if it has nothing to do with `before`.
+        void connect(Element& element, const Element& before) {
+            Matrix from = before.matrix;
+            f32 textX = before.textPosition[0] - element.textPosition[0];
+            f32 textY = before.textPosition[1] - element.textPosition[1];
+            from[12] += textX * from[0] + textY * from[4];
+            from[13] += textX * from[1] + textY * from[5];
+            f32 jump = 0.0f;
+            for (size_t i = 0; i < element.moved.size(); i++) {
+                element.moved[i] = element.matrix[12 + i] - from[12 + i];
+                if (!element.corners.empty() && !before.corners.empty()) {
+                    element.moved[i] += element.corners[0][i] - before.corners[0][i];
+                }
+                jump = (std::max)(jump, (std::min)(std::abs(element.moved[i]), std::abs(element.moved[i] - before.moved[i])));
+            }
+            if (changedPlace(element, before) || (!element.place && jump > maxJump)) {
+                return;
+            }
+            element.matrixBefore = from;
+            if (element.corners.size() == before.corners.size()) {
+                element.cornersBefore = before.corners;
+            }
+        }
+
+        void capture() {
+            for (auto& [key, element] : walked) {
+                element.matrixBefore = element.matrix = field<Matrix>(element.item, 0);
+                forEachCorner(element, [&](Corner& corner) { element.corners.push_back(corner); });
+                element.cornersBefore = element.corners;
+                if (auto place = places.find(key.first); place != places.end()) {
+                    element.place = place->second;
+                }
+                if (auto before = drawn.find(key); before != drawn.end()) {
+                    connect(element, before->second);
+                }
+            }
+            drawn = std::move(walked);
+            walked.clear();
+            places.clear();
+        }
+
+        /// Writes each element as it was `back` steps before the last one, from 0 to 1.
+        void write(f32 back) {
+            for (auto& [key, element] : drawn) {
+                for (size_t i = 0; i < element.matrix.size(); i++) {
+                    field<Matrix>(element.item, 0)[i] = element.matrix[i] + back * (element.matrixBefore[i] - element.matrix[i]);
+                }
+                size_t n = 0;
+                forEachCorner(element, [&](Corner& corner) {
+                    for (size_t i = 0; i < corner.size(); i++) {
+                        corner[i] = element.corners[n][i] + back * (element.cornersBefore[n][i] - element.corners[n][i]);
+                    }
+                    n++;
+                });
+            }
+        }
+
+        /**
+         * @brief Finds the places where the game adds a sprite, a texture, a text or lines to a draw list.
+         *
+         * @details
+         * The HUD is computed once per step. A unit marker is projected with the camera of its step, so between two
+         * steps it would stand still while the camera turns: it would shake on the unit it belongs to.
+         *
+         * How was this found?
+         * Nearly all HUD parts are drawn by one of three functions, which copy the matrix on top of the canvas's matrix stack
+         * into a new entry of the draw list:
+         * - `FUN_0080a400`, sprites (`HyObject2D`, in EDI). The hook is at `0x0080a513`.
+         * - `FUN_0082ebd0`, textures such as portraits (four vertices, in EBP). The hook is at `0x0082ec60`.
+         * - `FUN_00413240`, text (`GnuText`, at `[ebp+8]`). The hook is at `0x004132ee`, behind the call that adds the entry.
+         * At the first two EAX is the new entry. The third one's is the last entry of the current canvas.
+         *
+         * The lines of sight on the command map (`SlgScoutDirection2D`, in EBX) are drawn by `FUN_0047a840`. It projects both
+         * ends of a line, the selected unit's at `+0x90`, into vertices. The hook is at `0x0047ad20`, behind the call that
+         * adds the entry.
+         *
+         * `FUN_0058d1b0` projects unit markers and small HP bars (EBX). The hook at `0x0058d22f` is at its end: the place in
+         * the world is at `+0xc0`, the result at `+0x80`, the sprite at `+0x9c`. Behind the camera the result is (0, 0).
+         *
+         * Why it works:
+         * The object is the same in every step, so it tells which entries belong together. Drawing reads the matrix at
+         * entry `+0` and, except for text, the vertices of the nodes at record `+0x1c`, which are copies made for this
+         * one entry. The record of lines has lists of nodes, the first at `+0x04` and the next at list `+0x24`. Panels
+         * slide by an animation that moves the vertices, markers and icons by their matrix. A text has its position
+         * (`GnuText+0x24`) in its vertices, so its matrix is moved by the difference. All of this is in the HUD's own units
+         * before the centred 16:9 box is applied, so it is the same at any aspect ratio. Colors and pictures are not
+         * blended: a number changes at once.
+         *
+         * A few textures are drawn from vertices on the stack or from a constant, so only their order tells them apart.
+         * If one goes, the next one slides to its place within a step.
+         *
+         * A released `HyObject2D` is freed at the end of the step (`FUN_007f1ea0`), after a step in which it was not
+         * drawn, so a new one at the same address starts without a history. A text is freed at once, and the next subtitle
+         * often gets the same address. `FUN_00412850`, the destructor of `GnuText`, is hooked at `0x00412871` to forget it.
+         */
+        void installHooks() {
+            uintptr_t sprite = find("89 B0 84 00 00 00    8B 14 8D ?? ?? ?? ??    09 90 88 00 00 00    5E");
+            uintptr_t texture = find("89 B0 84 00 00 00    8B 14 BD ?? ?? ?? ??    0B 90 88 00 00 00    57    89 90 88 00 00 00    B9 03");
+            uintptr_t text = find("83 C4 04    6A 03    E8 ?? ?? ?? ??    83 C4 04    33 F6    BF 28 40 00 00");
+            uintptr_t lines = find("83 C4 04    6A 03    E8 ?? ?? ?? ??    8B 44 24 60    83 C4 04    33 D2");
+            uintptr_t project = find("D9 9B 84 00 00 00    5B    8B E5    5D    C3") + 0x06;
+            uintptr_t textEnd = find("8B 7D 08    C7 07 ?? ?? ?? ??    33 D2") + 0x03;
+            // The call before `text` starts with `push ebx; push ebp; mov ebp, [esp+0xc]; push edi; mov edi, [currentCanvas]`.
+            currentCanvas = *reinterpret_cast<uintptr_t**>(Utils::resolveRelative(text - 0x05, 1, 5) + 0x09);
+
+            hook(sprite, [](SafetyHookContext& ctx) {
+                add(ctx.edi, { .item = ctx.eax });
+            });
+            hook(texture, [](SafetyHookContext& ctx) {
+                add(ctx.ebp, { .item = ctx.eax });
+            });
+            hook(text, [](SafetyHookContext& ctx) {
+                if (ctx.eax != 0) {
+                    uintptr_t object = field<uintptr_t>(ctx.ebp, 0x08);
+                    add(object, { .item = lastItem(), .kind = Kind::text, .textPosition = field<Corner>(object, 0x24) });
+                }
+            });
+            hook(lines, [](SafetyHookContext& ctx) {
+                if (ctx.eax != 0) {
+                    add(ctx.ebx, { .item = lastItem(), .kind = Kind::lines, .place = field<Place>(ctx.ebx, 0x90) });
+                }
+            });
+            hook(project, [](SafetyHookContext& ctx) {
+                if (field<f32>(ctx.ebx, 0x84) != 0.0f) {
+                    places[field<uintptr_t>(ctx.ebx, 0x9c)] = field<Place>(ctx.ebx, 0xc0);
+                }
+            });
+            hook(textEnd, [](SafetyHookContext& ctx) {
+                drawn.erase(drawn.lower_bound({ ctx.edi, 0 }), drawn.upper_bound({ ctx.edi, UINT_MAX }));
+            });
+        }
+    }
+
     const Channel hudChannel {
-        .install = [] {},
-        .capture = [] {},
-        .open = [](f32, bool) {},
-        .close = [] {},
-        .forget = [] {},
+        .install = installHooks,
+        .capture = capture,
+        .open = [](f32 alpha, bool cut) { write(cut ? 0.0f : 1.0f - alpha); },
+        .close = [] { write(0.0f); },
+        .forget = [] {
+            walked.clear();
+            drawn.clear();
+            places.clear();
+        },
     };
 }
