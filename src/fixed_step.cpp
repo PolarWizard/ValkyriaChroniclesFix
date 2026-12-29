@@ -85,7 +85,8 @@ namespace FixedStep
         }
 
         /**
-         * @brief Waits until `due`: short naps, and a spin for the last 1.5 ms, which a nap could miss.
+         * @brief Waits until `due`: short naps, and a spin for the last 1.5 ms, which a nap could miss. Reads the input
+         * devices every 4 ms, or once if there is no time to wait.
          *
          * @details
          * Windows older than 10 1803 has no high-resolution timer. The game has set the system timer to 1 ms
@@ -93,7 +94,15 @@ namespace FixedStep
          */
         void waitUntil(i64 due) {
             static HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
-            for (i64 left = due - now(); left > 0; left = due - now()) {
+            auto timeLeft = [due] {
+                static i64 nextSample = 0;
+                if (i64 time = now(); time >= nextSample) {
+                    nextSample = time + clock.frequency / 250;
+                    sampleInput();
+                }
+                return due - now();
+            };
+            for (i64 left = timeLeft(); left > 0; left = timeLeft()) {
                 LARGE_INTEGER nap { .QuadPart = -5000 };   // 0.5 ms from now
                 if (left * 2000 < clock.frequency * 3) {
                     YieldProcessor();

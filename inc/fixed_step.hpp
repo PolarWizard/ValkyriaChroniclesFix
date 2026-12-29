@@ -60,6 +60,9 @@ namespace FixedStep
     /// Whether the camera jumped in the last step. Set by the camera channel's `capture`, which runs first.
     extern bool cameraCut;
 
+    /// Reads the buttons between two steps, so that a step sees what was pressed and released again before it.
+    void sampleInput();
+
     /**
      * @brief Finds a signature. Throws if it is missing, which leaves the game as it was: see [`install`].
      */

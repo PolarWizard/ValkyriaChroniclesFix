@@ -24,8 +24,16 @@
 
 /**
  * @file fixed_step_input.cpp
- * @brief Keeps the speed of turning and aiming when the logic runs at another rate than 60 steps per second.
+ * @brief Keeps the speed of turning and aiming, and short presses, when the logic runs at another rate than 60 steps per
+ * second.
  */
+
+#define DIRECTINPUT_VERSION 0x0800
+#include <windows.h>
+#include <dinput.h>
+#include <xinput.h>
+#include <algorithm>
+#include <array>
 
 #include "fixed_step.hpp"
 
@@ -151,10 +159,79 @@ namespace FixedStep
                 field<f32>(ctx.esi, 0x144) -= stepTime - 1.0f;
             });
         }
+
+        /// The buttons of one device, one bit each.
+        template <size_t size>
+        struct Buttons {
+            std::array<u8, size> seen{};    ///< Down at any time since the last step.
+            std::array<u8, size> last{};    ///< Down in the last step.
+
+            void add(const u8* state) {
+                for (size_t i = 0; i < size; i++) {
+                    seen[i] |= state[i];
+                }
+            }
+
+            /// Adds the presses that are over already. A button that was down in the last step was just released.
+            void step(u8* state) {
+                for (size_t i = 0; i < size; i++) {
+                    state[i] |= seen[i] & ~last[i];
+                    last[i] = state[i];
+                }
+                seen = {};
+            }
+        };
+
+        /// What the input devices did since the last step.
+        struct Devices {
+            uintptr_t server = 0;   ///< `[0x01a773e4]`: keyboard at `+0x2504`, mouse at `+0x251c`.
+            DWORD (WINAPI** getPadState)(DWORD, XINPUT_STATE*) = nullptr;   ///< Import slot of XInputGetState.
+            std::array<bool, 4> connected{};
+            std::array<Buttons<4>, 4> pads;
+            Buttons<256> keyboard;
+            Buttons<8> mouse;
+            LONG x = 0, y = 0, wheel = 0;   ///< Reading the mouse sets its counts back to 0.
+            i32 wheelReads = 0;     ///< Reads in which the wheel had moved.
+        } devices;
+
+        f32 wheelZoom = 1.0f;   ///< How much of a step the zoom button is held, if only the wheel holds it.
+
+        /// The buttons and triggers of a pad as 4 bytes. A trigger is down above 190, as in the game (`0x008236ab`).
+        u8* padButtons(XINPUT_STATE& state) {
+            for (BYTE* trigger : { &state.Gamepad.bLeftTrigger, &state.Gamepad.bRightTrigger }) {
+                *trigger = *trigger > 190 ? 255 : 0;
+            }
+            return reinterpret_cast<u8*>(&state.Gamepad);
+        }
+    }
+
+    void sampleInput() {
+        if (devices.server == 0) {
+            return;
+        }
+        for (DWORD i = 0; i < devices.pads.size(); i++) {
+            // Asking for a pad that is not there can take long.
+            if (XINPUT_STATE state; devices.connected[i] && (*devices.getPadState)(i, &state) == ERROR_SUCCESS) {
+                devices.pads[i].add(padButtons(state));
+            }
+        }
+        auto* keyboard = field<IDirectInputDevice8A*>(devices.server, 0x2504);
+        if (u8 keys[256]; keyboard != nullptr && SUCCEEDED(keyboard->GetDeviceState(sizeof(keys), keys))) {
+            devices.keyboard.add(keys);
+        }
+        auto* mouse = field<IDirectInputDevice8A*>(devices.server, 0x251c);
+        if (DIMOUSESTATE2 state; mouse != nullptr && SUCCEEDED(mouse->GetDeviceState(sizeof(state), &state))) {
+            devices.mouse.add(state.rgbButtons);
+            devices.x += state.lX;
+            devices.y += state.lY;
+            devices.wheel += state.lZ;
+            devices.wheelReads += state.lZ != 0;
+        }
     }
 
     /**
-     * @brief Makes turning, aiming, the scope's zoom and the map cursor as fast as they are at 60 FPS.
+     * @brief Makes turning, aiming, the scope's zoom and the map cursor as fast as they are at 60 FPS, and keeps presses
+     * that are shorter than a step.
      *
      * @details
      * The game adds a fixed angle per update for a stick, a key or the d-pad. With fewer updates per second, all of it
@@ -166,8 +243,8 @@ namespace FixedStep
      * Not covered, at 30 steps: closing a window with a question takes 0.1 to 0.2 s longer, because the game counts updates
      * there, in steps that all windows share. The body of a tank turns faster at first and slower later than at 60 FPS. The
      * Shamrock turns more slowly and drives about 9% slower, and in reverse the Edelweiss starts faster. A tank of the
-     * computer is up to 17% too slow or 8% too fast, depending on its speed. A notch of the mouse wheel holds the zoom
-     * button for one step, so it zooms the scope by twice as much.
+     * computer is up to 17% too slow or 8% too fast, depending on its speed. A button that is released and pressed again
+     * within one step stays down, and a short tap on a controller that is read through DirectInput can still be lost.
      *
      * How was this found?
      * The speeds come from three records of the battle parameters (`[0x01b83eb4]`), in degrees or units per update:
@@ -192,6 +269,13 @@ namespace FixedStep
      * `FUN_004d03c0`, called behind `0x004d09c0`: a table of the time step, 1.25 for 1 and 1.7 for 2, meant to give the same
      * speed at any frame rate. The gauge pays for the distance driven, whatever the lead is.
      *
+     * `FUN_00823390` reads every device once per step, and only what is down at that moment counts. At 30 steps, half of
+     * the presses that last 1/60 s were lost. The hooks are behind the calls that read an Xbox pad (`0x008234eb`, number in
+     * EDI), the keyboard (`0x00823c63`) and the mouse (`0x00823ffe`), the last two with the state at EBX. The wheel holds
+     * the zoom button for one step (`0x00824038`). The right stick, which keys can move too, does the same and is at
+     * server `+0x2574`. `FUN_00503690` has stored the new zoom at `[esi+0xe8]` at `0x0050375f`, the old one is at
+     * `[ebp-0x0c]`.
+     *
      * Why it works:
      * All readers of these fields add them once per update, so scaling them where they are loaded reaches every
      * input device. The turn towards a target that the game makes by itself is up to [`hookAimWaits`].
@@ -207,6 +291,11 @@ namespace FixedStep
      * The physics always runs in steps of 1/60 s, so with a time step of 2 the same lead pulls for two of them. The table
      * makes up for too little of that. [`driveLead`] is measured with the Edelweiss, against the unmodified game at 60 FPS
      * on the same ground.
+     *
+     * [`sampleInput`] reads the devices between the steps. A button that went down and up again since the last step is
+     * down for one step, so the game sees one press. One that was down in the last step is not held any longer. For any
+     * movement of the wheel, however small, the game zooms as far as in one update. So the zoom is that of 1/60 s for each
+     * read in which the wheel had moved, up to the length of the step.
      */
     const Channel inputChannel {
         .install = [] {
@@ -220,7 +309,42 @@ namespace FixedStep
             hook(find("8B 48 0C    8B 15 ?? ?? ?? ??    89 8A B0 13 00 00") + 0x03, [](SafetyHookContext& ctx) {
                 perStep(ctx.ecx, { 0x0c });
             });
+            uintptr_t pad = find("50    89 48 08    57    89 48 0C    FF 15 ?? ?? ?? ??    85 C0    0F 85");
+            devices.getPadState = *reinterpret_cast<decltype(devices.getPadState)*>(pad + 0x0a);
+            hook(pad + 0x0e, [](SafetyHookContext& ctx) {
+                devices.connected[ctx.edi] = ctx.eax == ERROR_SUCCESS;
+                if (ctx.eax == ERROR_SUCCESS) {
+                    devices.pads[ctx.edi].step(padButtons(field<XINPUT_STATE>(ctx.esi, 0x2528 + ctx.edi * 0x10)));
+                }
+            });
+            hook(find("53    68 00 01 00 00    50    FF D2    85 C0") + 0x09, [](SafetyHookContext& ctx) {
+                if (SUCCEEDED(ctx.eax)) {
+                    devices.keyboard.step(reinterpret_cast<u8*>(ctx.ebx));
+                }
+            });
+            hook(find("53    6A 14    50    FF D2    85 C0") + 0x06, [](SafetyHookContext& ctx) {
+                if (SUCCEEDED(ctx.eax)) {
+                    auto& state = *reinterpret_cast<DIMOUSESTATE2*>(ctx.ebx);
+                    devices.mouse.step(state.rgbButtons);
+                    devices.wheelReads += state.lZ != 0;
+                    state.lX += devices.x;
+                    state.lY += devices.y;
+                    state.lZ += devices.wheel;
+                    if (state.lZ != 0 && field<i16>(ctx.esi, 0x2574) == 0) {
+                        wheelZoom = (std::min)(static_cast<f32>(devices.wheelReads), stepTime) / stepTime;
+                    }
+                }
+                devices.x = devices.y = devices.wheel = 0;
+                devices.wheelReads = 0;
+            });
+            hook(find("D9 9E E8 00 00 00    D9 86 E8 00 00 00    DD 05") + 0x06, [](SafetyHookContext& ctx) {
+                f32 before = field<f32>(ctx.ebp - 0x0c, 0);
+                f32& zoom = field<f32>(ctx.esi, 0xe8);
+                zoom = before + (zoom - before) * wheelZoom;
+            });
             hook(find("D9 5C 24 1C    89 86 78 25 00 00") + 0x04, [](SafetyHookContext& ctx) {
+                devices.server = ctx.esi;
+                wheelZoom = 1.0f;
                 field<f32>(ctx.esp, 0x1c) /= stepTime * stepTime;
             });
             hook(find("85 C0    75 05    B8 B6 00 00 00    50    8B 45 08") + 0x09, [](SafetyHookContext& ctx) {
