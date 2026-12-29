@@ -39,6 +39,7 @@ jobs:
           copy ValkyriaChroniclesFix.yml package/scripts/
           copy README.txt package/
           copy LICENSES package/
+          ./dxvk.ps1 package/scripts/dxvk
 
           # Download ASI Loader and extract DLL into package
           $type = "Win32"

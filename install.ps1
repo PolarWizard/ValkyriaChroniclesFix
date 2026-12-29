@@ -51,6 +51,12 @@ if (Test-Path -Path $gameFolder) {
     Move-Item -Path $fullPath\$fixName.dll -Destination $fullPath\$fixName.asi -Force
     Write-Output "Moving $fixName.yml to $fullPath"
     Copy-Item -Path "$(Split-Path -Parent $PSCommandPath)\$fixName.yml" -Destination "$fullPath"
+    Write-Output "Installing DXVK to $fullPath\dxvk"
+    try {
+        & "$PSScriptRoot\dxvk.ps1" "$fullPath\dxvk"
+    } catch {
+        Write-Output "Could not install DXVK, everything else works without it: $_"
+    }
     Write-Output "Done!"
 } else {
     Write-Output "Game folder not found at $gameFolder"

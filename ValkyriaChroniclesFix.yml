@@ -13,7 +13,7 @@ resolution:
 borderless: true
 
 # Runs the game on Vulkan with DXVK instead of on Direct3D 9.
-# Needs DXVK's 32-bit d3d9.dll in scripts/dxvk.
+# Uses the file scripts/dxvk/d3d9.dll, which comes with the mod.
 # If DXVK cannot run, the game starts without it. scripts/ValkyriaChroniclesFix.log says why.
 dxvk: false
 

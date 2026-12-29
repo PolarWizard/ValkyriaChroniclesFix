@@ -51,17 +51,15 @@ cmake --install .
 Download and follow instructions in [latest release](https://github.com/PolarWizard/ValkyriaChroniclesFix/releases)
 
 ### DXVK (optional)
-DXVK runs the game on Vulkan instead of on Direct3D 9. The mod works without it.
-1. Download `dxvk-3.2.1.tar.gz` from [DXVK 3.2.1](https://github.com/doitsujin/dxvk/releases/tag/v3.2.1)
-2. Copy `x32/d3d9.dll` from it to `Valkyria Chronicles/scripts/dxvk/d3d9.dll`
-3. Set `dxvk: true` in `scripts/ValkyriaChroniclesFix.yml`
-
-- To turn it off, set `dxvk: false`
+DXVK runs the game on Vulkan instead of on Direct3D 9. It comes with the mod and is off by default.
+- To turn it on, set `dxvk: true` in `scripts/ValkyriaChroniclesFix.yml`
 - It needs a graphics card with Vulkan 1.3 and a recent driver
 - If it cannot run, the game starts without it, and `scripts/ValkyriaChroniclesFix.log` says why
 - If the game crashes or hangs with DXVK, set `dxvk: false`
-- Do not use an older version, some of them freeze RTX 50 cards
-- Antivirus programs sometimes report 32-bit DXVK files by mistake
+- A damaged `scripts/dxvk/d3d9.dll` can also cause that. Installing the mod again replaces it
+- The file `scripts/dxvk/d3d9.dll` is the unchanged 32-bit one of [DXVK 3.2.1](https://github.com/doitsujin/dxvk/releases/tag/v3.2.1)
+- Do not replace it with an older version, some of them freeze RTX 50 cards
+- Antivirus programs sometimes report this file by mistake. Without it the game runs on Direct3D 9
 - If you already have DXVK's `d3d9.dll` next to `Valkyria.exe`, it keeps working. Leave `dxvk: false` then
 
 ## Configuration
