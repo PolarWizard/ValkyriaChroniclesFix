@@ -43,6 +43,9 @@ namespace FixedStep
             return sum;
         }();
 
+        /// How much further ahead the spring of the player's tank pulls, see below. Measured: 1.22 at 30 steps per second.
+        constexpr f32 driveLead = 1.0f + 0.22f * (stepTime - 1.0f);
+
         /// Converts speeds per 1/60 s to speeds per step.
         void perStep(uintptr_t record, std::initializer_list<uintptr_t> speeds) {
             for (uintptr_t offset : speeds) {
@@ -158,9 +161,13 @@ namespace FixedStep
      * gets slower: at 30 steps, half as fast. The mouse is the opposite. Its counts since the last update already grow
      * with the length of the step, and the game multiplies them by the time step once more.
      *
-     * Not covered: at 30 steps, tanks drive about 12% slower, as in the unmodified game at 30 FPS. The body of a tank turns
-     * about 20% faster, for an unknown reason. A notch of the mouse wheel holds the zoom button for one step, so it zooms
-     * the scope by twice as much.
+     * The player's tank drives as fast as at 60 FPS as well, and gets as far on one action gauge as before.
+     *
+     * Not covered, at 30 steps: closing a window with a question takes 0.1 to 0.2 s longer, because the game counts updates
+     * there, in steps that all windows share. The body of a tank turns faster at first and slower later than at 60 FPS. The
+     * Shamrock turns more slowly and drives about 9% slower, and in reverse the Edelweiss starts faster. A tank of the
+     * computer is up to 17% too slow or 8% too fast, depending on its speed. A notch of the mouse wheel holds the zoom
+     * button for one step, so it zooms the scope by twice as much.
      *
      * How was this found?
      * The speeds come from three records of the battle parameters (`[0x01b83eb4]`), in degrees or units per update:
@@ -180,6 +187,11 @@ namespace FixedStep
      * The body of a tank follows a heading that `FUN_004d0540` keeps at most 2 degrees ahead of it, at `[ebx+0x160]`. At
      * `0x004d0889` EAX is how far the heading has to move to get there. The game multiplies it by the time step.
      *
+     * A tank is a physics body on a spring. In each update the game puts the other end of the spring ahead of the body, and
+     * this lead decides the speed. For the player's tank (`FUN_004d0540`) it is the speed at `[ebx+0x148]` times
+     * `FUN_004d03c0`, called behind `0x004d09c0`: a table of the time step, 1.25 for 1 and 1.7 for 2, meant to give the same
+     * speed at any frame rate. The gauge pays for the distance driven, whatever the lead is.
+     *
      * Why it works:
      * All readers of these fields add them once per update, so scaling them where they are loaded reaches every
      * input device. The turn towards a target that the game makes by itself is up to [`hookAimWaits`].
@@ -191,6 +203,10 @@ namespace FixedStep
      *
      * With a time step of 2, the heading of a tank moves twice as far as it has to, and back again in the next step: the
      * body shakes. Divided by the time step beforehand, it gets where the game wants it, as with a time step of 1.
+     *
+     * The physics always runs in steps of 1/60 s, so with a time step of 2 the same lead pulls for two of them. The table
+     * makes up for too little of that. [`driveLead`] is measured with the Edelweiss, against the unmodified game at 60 FPS
+     * on the same ground.
      */
     const Channel inputChannel {
         .install = [] {
@@ -212,6 +228,9 @@ namespace FixedStep
             });
             hook(find("89 44 24 14    DB 44 24 14    D8 0D ?? ?? ?? ??    E8 ?? ?? ?? ??    8B 8B 60 01 00 00"), [](SafetyHookContext& ctx) {
                 ctx.eax = static_cast<i32>(static_cast<i32>(ctx.eax) / stepTime);
+            });
+            hook(find("D9 05 ?? ?? ?? ??    51    D9 1C 24    E8 ?? ?? ?? ??    D8 8B 48 01 00 00"), [](SafetyHookContext& ctx) {
+                field<f32>(ctx.ebx, 0x148) *= driveLead;
             });
         },
         .capture = [] {},
