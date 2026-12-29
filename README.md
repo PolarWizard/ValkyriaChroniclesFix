@@ -9,6 +9,10 @@ Adds support for ultrawide resolutions and additional features.
 - Support for ultrawide resolutions
 - Centered 16:9 HUD
 - Borderless fullscreen
+- Runs at its original speed at every frame rate
+  - Movement and the camera are as smooth as your display allows, up to the refresh rate set in the launcher
+  - Without the mod, many timers run faster above 30 FPS, and below 30 FPS the whole game slows down
+  - Buttons react a little later than at 60 FPS without the mod. Turning and aiming do not
 - Sharper picture: removes a slight blur the game puts over everything, text included
 - No bright line at the bottom edge of the Objectives screen
 - Units evade shots at every resolution, not only at 1280x720
