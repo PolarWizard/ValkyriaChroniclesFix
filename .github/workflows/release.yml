@@ -42,7 +42,7 @@ jobs:
 
           # Download ASI Loader and extract DLL into package
           $type = "Win32"
-          $file = "d3d9"
+          $file = "dinput8"
           $asi = "$file-$type.zip"
           $url = "https://github.com/ThirteenAG/Ultimate-ASI-Loader/releases/download/$type-latest/$file-$type.zip"
           Invoke-WebRequest -Uri $url -OutFile $asi

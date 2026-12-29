@@ -25,7 +25,7 @@ cmake -A Win32 -DCMAKE_INSTALL_PREFIX=<FULL-PATH-TO-GAME-FOLDER> ..
 cmake --build . --config Release
 cmake --install .
 ```
-2. Download [d3d9.dll](https://github.com/ThirteenAG/Ultimate-ASI-Loader/releases) Win32 version
+2. Download [dinput8.dll](https://github.com/ThirteenAG/Ultimate-ASI-Loader/releases) Win32 version
 3. Extract to game folder: `Valkyria Chronicles`
 
 ### Using Release

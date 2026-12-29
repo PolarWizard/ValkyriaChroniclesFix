@@ -673,7 +673,7 @@ void fixResolution() {
     screenStruct.guard = reinterpret_cast<u32*>(boxH + 0x14);
     if ((*screenStruct.guard & 1) != 0 || *screenStruct.width != 0) {
         LOG("{} : The screen struct is already built, this DLL was loaded too late to fix it. Load it with "
-            "Ultimate ASI Loader as d3d9.dll in the game folder.", hook.tag);
+            "Ultimate ASI Loader as dinput8.dll in the game folder.", hook.tag);
         return;
     }
     Utils::injectHook(enable, module, hook,
