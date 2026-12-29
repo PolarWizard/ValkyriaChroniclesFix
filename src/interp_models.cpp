@@ -65,6 +65,7 @@ namespace FixedStep
         struct Model {
             u64 id;             ///< The canvas and the buffer for the finished bones, which each object has for itself.
             uintptr_t mesh;
+            uintptr_t item;
             uintptr_t record;
             Pose* pose;         ///< The game's own pose.
             u32 count;          ///< Bones.
@@ -72,6 +73,7 @@ namespace FixedStep
             XMMATRIX world;
             XMVECTOR move;      ///< How far the bone that moved least went in the last step.
             Pose blended;       ///< What the game gets instead of `pose`. No bones: the last step is drawn as it is.
+            bool newPose;       ///< Another animation started without a transition.
         };
 
         struct Step {
@@ -111,6 +113,7 @@ namespace FixedStep
             }
 
             f32 least = INFINITY;
+            u32 turnedBones = 0;
             for (u32 i = 0; i < model.count; i++) {
                 XMMATRIX bone = sameWorld ? oldBones[i] : oldBones[i] * change;
                 XMVECTOR move = XMVector3TransformNormal(bones[i].r[3] - bone.r[3], world);
@@ -126,10 +129,17 @@ namespace FixedStep
                     if (i == 0 && model.count > 1) {
                         return;
                     }
+                    turnedBones++;
                     // Spinning debris: the way there is not known, but the position still is.
                     bone = { bones[i].r[0], bones[i].r[1], bones[i].r[2], bone.r[3] };
                 }
                 from[model.first + i] = bone;
+            }
+            // As in the portrait of a potential's cut-in: 21% to 51% of the bones turned that far in the logs, and at most
+            // 11% in a movement. In between, the limbs would fold. A soldier who is hit again can count as well.
+            if (turnedBones > 1 && turnedBones * 7 > model.count) {
+                model.newPose = true;
+                return;
             }
             // A shell keeps its speed. A move that has nothing to do with the one before is a jump.
             if (least > maxMove && XMVectorGetX(XMVector3Length(model.move - old.move)) > least / 2) {
@@ -154,6 +164,7 @@ namespace FixedStep
                     last.models.push_back({
                         .id = static_cast<u64>(canvas) << 32 | field<u32>(record, 0xfc),
                         .mesh = field<uintptr_t>(record, 0x08),
+                        .item = item,
                         .record = record,
                         .pose = pose,
                         .count = pose->count,
@@ -179,6 +190,17 @@ namespace FixedStep
                 known.erase(entry);
                 if (old.mesh == model.mesh && old.count == model.count) {
                     prepare(model, old);
+                }
+            }
+            // The face has a record of its own and must not stay behind.
+            for (const Model& changed : last.models) {
+                if (!changed.newPose) {
+                    continue;
+                }
+                for (Model& model : last.models) {
+                    if (model.item == changed.item) {
+                        model.blended = {};
+                    }
                 }
             }
         }
@@ -218,7 +240,7 @@ namespace FixedStep
      * @details
      * All models go through one item type: soldiers, tanks, weapons, houses, debris, and the models in menus. The bones
      * are blended into a copy, and while a frame is drawn the model's record points to the copy. A model is drawn as the
-     * last step left it if it is new, if it jumped or turned around, or if the camera did.
+     * last step left it if it is new, if it jumped, turned around or took another pose at once, or if the camera did.
      *
      * How was this found?
      * `FUN_00819540` adds an item to a canvas' draw list and copies the world matrix into it. Its four callers that draw
