@@ -75,6 +75,7 @@ namespace FixedStep
             i64 lastFrame = 0;      ///< When the frame before it was due.
             bool skipFrame = false; ///< The running step is not presented.
             bool recorded = false;  ///< The channels recorded the last step.
+            bool blank = false;     ///< The last step drew at most one picture: a black screen, a logo or a movie.
         } clock;
 
         i64 now() {
@@ -163,7 +164,10 @@ namespace FixedStep
         void beginStep(SafetyHookContext& ctx) {
             i64 time = now();
             game.app = field<uintptr_t>(ctx.esp, 0x44);
-            clock.framePeriod = field<u32>(ctx.esp, 0x14) * clock.frequency / 60000;
+            u32 frameTime = field<u32>(ctx.esp, 0x14);      // in 1/1000 of 1/60 s, like the time step
+            u32 passTime = 60000 / stepsPerSecond;
+            i64 passPeriod = clock.stepPeriod;
+            clock.framePeriod = frameTime * clock.frequency / 60000;
             bool loading = *game.fastForward != 0;
             if (loading || !clock.recorded) {
                 for (const Channel* channel : channels) {
@@ -171,6 +175,10 @@ namespace FixedStep
                 }
             }
             clock.recorded = false;
+            if (clock.blank && frameTime < passTime) {
+                passTime = frameTime;
+                passPeriod = clock.framePeriod;
+            }
 
             if (loading) {
                 clock.frameDue = time;
@@ -182,11 +190,11 @@ namespace FixedStep
             if (loading || clock.frameDue - clock.stepDue >= maxSteps * clock.stepPeriod) {
                 clock.stepDue = clock.frameDue;
             }
-            clock.stepDue += clock.stepPeriod;
+            clock.stepDue += passPeriod;
             clock.skipFrame = clock.stepDue <= clock.frameDue;
             waitUntil(clock.frameDue - clock.frequency * 3 / 1000);
 
-            ctx.esi = 60000 / stepsPerSecond;   // the time step, in 1/1000 of 1/60 s
+            ctx.esi = passTime;
             ctx.eip = game.limiterEnd;
         }
 
@@ -216,6 +224,9 @@ namespace FixedStep
          * and presents it.
          */
         void __cdecl render() {
+            u32 items = 0;
+            forEachItem([&items](uintptr_t, uintptr_t) { items++; });
+            clock.blank = items <= 1;
             for (const Channel* channel : channels) {
                 channel->capture();
             }
@@ -298,7 +309,8 @@ namespace FixedStep
      * for as long as the frame is drawn.
      *
      * While `0x01b83e9c` is set, the game runs up to 20 updates per pass to load faster. Such a pass draws once and
-     * nothing waits.
+     * nothing waits. Before and after, some steps on a black screen only count up to the next stage. While at most one
+     * picture is drawn there is nothing to blend, so a pass is one frame then, as in the unmodified game.
      */
     void install() {
         auto operand = []<typename T>(T*& pointer, uintptr_t address) { pointer = *reinterpret_cast<T**>(address); };
