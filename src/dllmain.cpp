@@ -1104,6 +1104,38 @@ void fixCommandCursor() {
 }
 
 /**
+ * @brief Lets the command mode cursor select a unit from the same distance at every resolution.
+ *
+ * @details
+ * On the command map the cursor selects the nearest unit or other map object within 18 of it. `FUN_005305c0` measures
+ * that distance on the projected positions (`FUN_0080fba0`), which are in pixels, so 18 is only right at 720 lines.
+ * At 3840x2160 the cursor has to be three times closer to the unit than at 1280x720.
+ * The same radius decides when the cursor lets go: while it does not move, `FUN_00513620` puts it back on the unit.
+ *
+ * How was this found?
+ * `FUN_005305c0` compares the squared distance with the object's `+0x90`. Only the object's constructor
+ * `FUN_00530960` writes it (`fld [ebp+0xc]; fmul st(0), st(0); fstp [eax+0x90]`), and both of its callers pass 18.
+ *
+ * Why it works:
+ * The hook sits right before the radius is squared. Scaling the radius by `DisplayHeight / 720` makes it cover the
+ * same part of the screen as at 1280x720. The 3D view is Hor+, so this holds on ultrawide screens too.
+ *
+ * @return void
+ */
+void fixCommandSelection() {
+    Utils::SignatureHook hook {
+        .tag = __func__,
+        .signature = "D9 45 0C    DC C8    D9 98 90 00 00 00    5D    C2 0C 00",
+        .offset = 0
+    };
+    Utils::injectHook(yml.masterEnable && engine.displaySize != nullptr, module, hook,
+        [](SafetyHookContext& ctx) {
+            *reinterpret_cast<f32*>(ctx.ebp + 0x0C) *= engine.displaySize[1] / 720.0f;
+        }
+    );
+}
+
+/**
  * @brief Renders the talk scene portrait panels at the 16:9 scale.
  *
  * @details
@@ -2318,6 +2350,7 @@ BOOL APIENTRY DllMain(
             fixSaveLoad();
             fixGrassCulling();
             fixCommandCursor();
+            fixCommandSelection();
             fixMovieBars();
             fixBookPageMesh();
             fixFullscreenSprites();
