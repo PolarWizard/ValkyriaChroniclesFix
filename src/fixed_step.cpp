@@ -44,7 +44,7 @@ namespace FixedStep
     namespace
     {
         constexpr i32 maxSteps = 4;     ///< Steps per drawn frame at most. A longer debt is dropped.
-        constexpr std::array channels { &cameraChannel, &modelChannel, &effectChannel, &hudChannel };
+        constexpr std::array channels { &cameraChannel, &modelChannel, &effectChannel, &hudChannel, &inputChannel };
 
         std::vector<SafetyHookMid> hooks;
         SafetyHookInline renderHook;

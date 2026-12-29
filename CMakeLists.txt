@@ -81,6 +81,7 @@ target_sources(${PROJECT_NAME} PRIVATE
     src/dllmain.cpp
     src/utils.cpp
     src/fixed_step.cpp
+    src/fixed_step_input.cpp
     src/interp_camera.cpp
     src/interp_models.cpp
     src/interp_effects.cpp

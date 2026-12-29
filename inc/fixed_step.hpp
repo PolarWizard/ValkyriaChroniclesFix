@@ -55,6 +55,7 @@ namespace FixedStep
     extern const Channel modelChannel;
     extern const Channel effectChannel;
     extern const Channel hudChannel;
+    extern const Channel inputChannel;
 
     /// Whether the camera jumped in the last step. Set by the camera channel's `capture`, which runs first.
     extern bool cameraCut;
