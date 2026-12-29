@@ -31,6 +31,7 @@ Adds support for ultrawide resolutions and additional features.
   - Turn Steam Input off and set up the controller in the game's launcher
   - Share, Options, L3 and R3 still show as numbers
 - Large Address Aware (4 GB patch, applied automatically)
+- Optional: runs on Vulkan with DXVK, off by default
 
 ## Build and Install
 ### Using CMake
@@ -49,6 +50,20 @@ cmake --install .
 ### Using Release
 Download and follow instructions in [latest release](https://github.com/PolarWizard/ValkyriaChroniclesFix/releases)
 
+### DXVK (optional)
+DXVK runs the game on Vulkan instead of on Direct3D 9. The mod works without it.
+1. Download `dxvk-3.2.1.tar.gz` from [DXVK 3.2.1](https://github.com/doitsujin/dxvk/releases/tag/v3.2.1)
+2. Copy `x32/d3d9.dll` from it to `Valkyria Chronicles/scripts/dxvk/d3d9.dll`
+3. Set `dxvk: true` in `scripts/ValkyriaChroniclesFix.yml`
+
+- To turn it off, set `dxvk: false`
+- It needs a graphics card with Vulkan 1.3 and a recent driver
+- If it cannot run, the game starts without it, and `scripts/ValkyriaChroniclesFix.log` says why
+- If the game crashes or hangs with DXVK, set `dxvk: false`
+- Do not use an older version, some of them freeze RTX 50 cards
+- Antivirus programs sometimes report 32-bit DXVK files by mistake
+- If you already have DXVK's `d3d9.dll` next to `Valkyria.exe`, it keeps working. Leave `dxvk: false` then
+
 ## Configuration
 - Adjust settings in `Valkyria Chronicles/scripts/ValkyriaChroniclesFix.yml`
 
@@ -61,6 +76,7 @@ Download and follow instructions in [latest release](https://github.com/PolarWiz
 Distributed under the MIT License. See [LICENSES](LICENSES) for more information.
 
 ## External Tools
+- [DXVK](https://github.com/doitsujin/dxvk)
 - [safetyhook](https://github.com/cursey/safetyhook)
 - [spdlog](https://github.com/gabime/spdlog)
 - [Ultimate ASI Loader](https://github.com/ThirteenAG/Ultimate-ASI-Loader)

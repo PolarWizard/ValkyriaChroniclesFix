@@ -90,6 +90,7 @@ typedef struct yml_t {
     resolution_t resolution;
     bool borderless;
     bool hud;
+    bool dxvk;
 } yml_t;
 
 // Globals
@@ -402,6 +403,8 @@ void readYml() {
         yml.borderless = config["borderless"].as<bool>(true);
 
         yml.hud = config["hud"].as<bool>(true);
+
+        yml.dxvk = config["dxvk"].as<bool>(false);
     }
     catch (const std::exception& e) {
         // A missing or malformed file must not take the game down at startup.
@@ -417,6 +420,7 @@ void readYml() {
     LOG("Resolution.Height: {}", yml.resolution.height);
     LOG("Borderless: {}", yml.borderless);
     LOG("HUD: {}", yml.hud);
+    LOG("DXVK: {}", yml.dxvk);
     LOG("-------------------------------------");
 }
 
@@ -2897,6 +2901,141 @@ void fixFocusSound() {
 }
 
 /**
+ * @brief The entry for a function in a module's import table, which every call of that import goes through.
+ *
+ * @return void** The entry, or nullptr if the module does not import the function by name.
+ */
+void** findImport(HMODULE importer, const char* name) {
+    u8* base = reinterpret_cast<u8*>(importer);
+    auto* nt = reinterpret_cast<IMAGE_NT_HEADERS*>(base + reinterpret_cast<IMAGE_DOS_HEADER*>(base)->e_lfanew);
+    u32 imports = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT].VirtualAddress;
+    if (imports == 0) {
+        return nullptr;
+    }
+    for (auto* dll = reinterpret_cast<IMAGE_IMPORT_DESCRIPTOR*>(base + imports); dll->Name != 0; dll++) {
+        if (dll->OriginalFirstThunk == 0) {
+            continue;
+        }
+        auto* names = reinterpret_cast<IMAGE_THUNK_DATA*>(base + dll->OriginalFirstThunk);
+        auto* entries = reinterpret_cast<void**>(base + dll->FirstThunk);
+        for (; names->u1.AddressOfData != 0; names++, entries++) {
+            if (!IMAGE_SNAP_BY_ORDINAL(names->u1.Ordinal) &&
+                strcmp(reinterpret_cast<IMAGE_IMPORT_BY_NAME*>(base + names->u1.AddressOfData)->Name, name) == 0) {
+                return entries;
+            }
+        }
+    }
+    return nullptr;
+}
+
+/**
+ * @brief Writes an import table entry, which is read-only memory.
+ */
+void writeImport(void** entry, void* function) {
+    DWORD oldProtect;
+    VirtualProtect(entry, sizeof(*entry), PAGE_READWRITE, &oldProtect);
+    *entry = function;
+    VirtualProtect(entry, sizeof(*entry), oldProtect, &oldProtect);
+}
+
+/// `Direct3DCreate9`. Not `decltype(&Direct3DCreate9)`, which would make this DLL import d3d9.dll.
+typedef IDirect3D9* (WINAPI* CreateD3D9Fn)(UINT version);
+
+/**
+ * @brief Calls DXVK's `Direct3DCreate9` and survives it crashing. A function of its own, as `__try` needs.
+ */
+IDirect3D9* tryCreateD3D9(CreateD3D9Fn create, UINT version) {
+    __try {
+        return create(version);
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER) {
+        return nullptr;
+    }
+}
+
+/**
+ * @brief Loads DXVK and creates its `IDirect3D9`.
+ *
+ * @details
+ * DXVK 3.2.1 does not return an error on a PC it cannot run on. Without Vulkan it calls a null pointer. Without a graphics
+ * card and driver it supports it throws a C++ exception that nothing catches, so its runtime calls `abort`, which ends the
+ * game. While DXVK starts, its import of `abort` therefore raises a Windows exception instead, and `tryCreateD3D9` catches
+ * both. What DXVK leaves behind is never used again.
+ *
+ * @return IDirect3D9* nullptr if DXVK cannot run here.
+ */
+IDirect3D9* createDxvk(const std::filesystem::path& path, UINT version) {
+    // No message box about a damaged file.
+    DWORD errorMode;
+    SetThreadErrorMode(SEM_FAILCRITICALERRORS, &errorMode);
+    HMODULE dxvk = LoadLibraryW(path.c_str());
+    DWORD error = GetLastError();
+    SetThreadErrorMode(errorMode, nullptr);
+    if (dxvk == nullptr) {
+        spdlog::error("useDxvk : Could not load dxvk/d3d9.dll next to this log (error {})", error);
+        return nullptr;
+    }
+    auto create = reinterpret_cast<CreateD3D9Fn>(GetProcAddress(dxvk, "Direct3DCreate9"));
+    void** abortImport = findImport(dxvk, "abort");
+    if (create == nullptr || abortImport == nullptr) {
+        spdlog::error("useDxvk : dxvk/d3d9.dll is not DXVK");
+        return nullptr;
+    }
+    void* abortFn = *abortImport;
+    writeImport(abortImport, reinterpret_cast<void*>(+[]() {
+        RaiseException(STATUS_FATAL_APP_EXIT, EXCEPTION_NONCONTINUABLE, 0, nullptr);
+    }));
+    IDirect3D9* d3d9 = tryCreateD3D9(create, version);
+    writeImport(abortImport, abortFn);
+    if (d3d9 == nullptr) {
+        spdlog::error("useDxvk : DXVK does not work with this graphics card or driver, see Valkyria_d3d9.log in the game folder");
+    }
+    return d3d9;
+}
+
+/**
+ * @brief Runs the game on DXVK, which translates Direct3D 9 to Vulkan (`dxvk`).
+ *
+ * @details
+ * Valkyria.exe imports a single function from d3d9.dll, `Direct3DCreate9`, and calls it once (`0x008262ad`). Its import
+ * entry is pointed at a function that loads `dxvk/d3d9.dll` from the folder of this DLL. If that fails, the function that
+ * was in the entry before is called, so the game runs as without DXVK.
+ *
+ * DXVK is loaded at that call and not here, because DllMain holds the loader lock.
+ *
+ * @return void
+ */
+void useDxvk() {
+    static std::filesystem::path path;
+    static CreateD3D9Fn original;
+    if (!yml.masterEnable || !yml.dxvk) {
+        return;
+    }
+    void** entry = findImport(module.address, "Direct3DCreate9");
+    if (entry == nullptr) {
+        LOG("Did not find the import of Direct3DCreate9");
+        return;
+    }
+    // The working directory is this DLL's folder only while it is being loaded.
+    path = std::filesystem::absolute("dxvk/d3d9.dll");
+    original = reinterpret_cast<CreateD3D9Fn>(*entry);
+    CreateD3D9Fn create = [](UINT version) -> IDirect3D9* {
+        // A second start would wait forever for a lock that the failed one still holds.
+        static bool failed = false;
+        if (!failed) {
+            if (IDirect3D9* d3d9 = createDxvk(path, version)) {
+                spdlog::info("useDxvk : The game runs on DXVK");
+                return d3d9;
+            }
+            failed = true;
+            spdlog::error("useDxvk : The game starts without dxvk/d3d9.dll");
+        }
+        return original(version);
+    };
+    writeImport(entry, reinterpret_cast<void*>(create));
+}
+
+/**
  * @brief Entry point for a DLL, called by the system when the DLL is loaded or unloaded.
  *
  * @details
@@ -2933,6 +3072,7 @@ BOOL APIENTRY DllMain(
             readYml();
             resolveShared();
             fixLargeAddressAware();
+            useDxvk();
             fixDisplayMode();
             fixRenderTargetCopies();
             fixResolution();

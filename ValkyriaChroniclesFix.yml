@@ -12,6 +12,11 @@ resolution:
 # Runs the game in a borderless window instead of exclusive fullscreen.
 borderless: true
 
+# Runs the game on Vulkan with DXVK instead of on Direct3D 9.
+# Needs DXVK's 32-bit d3d9.dll in scripts/dxvk.
+# If DXVK cannot run, the game starts without it. scripts/ValkyriaChroniclesFix.log says why.
+dxvk: false
+
 # Unstretches, constrains, and centers the HUD and menus to 16:9.
 # Full screen fades, menu dimmers, screen effects and the 3D view still cover the whole screen.
 hud: true
