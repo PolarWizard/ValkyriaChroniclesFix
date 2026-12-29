@@ -503,6 +503,7 @@ namespace FixedStep
             if (!enabled) {
                 throw std::runtime_error("cannot enable the hooks");
             }
+            fixStoredSteps();
             std::string unlimited = "E8 03 00 00";  // 1000
             Utils::patch(refreshLimit + 0x02, unlimited);
             Utils::patch(refreshLimit + 0x09, unlimited);

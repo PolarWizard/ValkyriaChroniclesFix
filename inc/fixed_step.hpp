@@ -63,6 +63,9 @@ namespace FixedStep
     /// Reads the buttons between two steps, so that a step sees what was pressed and released again before it.
     void sampleInput();
 
+    /// Makes what starts in a shortened step run at its speed in full ones. Throws if any part of it is not found.
+    void fixStoredSteps();
+
     /**
      * @brief Finds a signature. Throws if it is missing, which leaves the game as it was: see [`install`].
      */
