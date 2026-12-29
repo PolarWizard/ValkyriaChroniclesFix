@@ -1116,6 +1116,60 @@ void fixEvasion() {
 }
 
 /**
+ * @brief Gives units that evade a shot the same head start at every frame rate, as they have at 30 FPS.
+ *
+ * @details
+ * An evading unit starts its dodge as soon as `FUN_004da1f0` decides that it evades. The shooter fires later: the
+ * attack (SlgSystemStateAttack) first needs four more frames to reach the state that fires, and then plays the start of
+ * the fire animation in real time. The four frames are 133 ms at 30 FPS but 67 ms at 60 and 27 ms at 150, so at higher
+ * frame rates the first bullet hits the unit before it has moved out of the way, for 30% of the damage. At 60 FPS that
+ * happened to about half of the rifle shots in a test, at 30 FPS to almost none.
+ *
+ * How was this found?
+ * The game logs "(Damage) AvoidanceCoeff" for a hit on an evading unit. Counting frames from the evasion check to the
+ * first damage gives four frames plus a constant time, for rifles and the sniper rifle at 30, 60 and 150 FPS.
+ *
+ * Why it works:
+ * `FUN_004d82c0` is the state that calls `FUN_004da1f0`. Its last step clears the state's running flag from EBX = 0
+ * (`[state+0xC]`), which moves the attack on. The hook sits right before that store and sets EBX to 1 to stay in the
+ * state for another frame, which repeats only this store. `[state+0x10]` counts the frames held: the game clears it
+ * when it enters a state, and this state does not use it.
+ *
+ * `[attack+0x220]` lists the units the shot affects. It is emptied before each shot, and until the shot is fired only
+ * an evasion adds to it, so a shot that nobody evades is not held.
+ *
+ * The time step is 2 at 30 FPS and 1 at 60, so four frames at 30 FPS last `4 * 2 / step` frames. The four that pass
+ * anyway are subtracted, which leaves 0 at 30 FPS, 4 at 60 and 16 at 150.
+ *
+ * @return void
+ */
+void fixEvasionTiming() {
+    Utils::SignatureHook hook {
+        .tag = __func__,
+        .signature = "8B 87 E4 00 00 00    89 58 0C    8B 8C 24 74 01 00 00",
+        .offset = 0
+    };
+    // FUN_004bf8f0 counts a delay down with `fld [edi+0x148]; fsub [step]; fstp [edi+0x148]`.
+    std::string stepSignature = "D9 87 48 01 00 00    D8 25 ?? ?? ?? ??    D9 9F 48 01 00 00";
+    uintptr_t countdown = Utils::patternScan(module.address, stepSignature);
+    if (countdown == 0) {
+        LOG("Did not find the time step");
+        return;
+    }
+    static const f32* step = *reinterpret_cast<f32**>(countdown + 0x08);
+    Utils::injectHook(yml.masterEnable, module, hook,
+        [](SafetyHookContext& ctx) {
+            uintptr_t affected = **reinterpret_cast<uintptr_t**>(ctx.edi + 0x220);
+            i32& held = *reinterpret_cast<i32*>(*reinterpret_cast<uintptr_t*>(ctx.edi + 0xE4) + 0x10);
+            if (*reinterpret_cast<i32*>(affected + 0x18) > 0 && held < std::lround(4.0f * (2.0f / *step - 1.0f))) {
+                held++;
+                ctx.ebx = 1;
+            }
+        }
+    );
+}
+
+/**
  * @brief Spreads shots as widely at every resolution as at 1280x720.
  *
  * @details
@@ -2815,6 +2869,7 @@ BOOL APIENTRY DllMain(
             fixFades();
             fixHudMarkers();
             fixEvasion();
+            fixEvasionTiming();
             fixShotSpread();
             fixEyeMarks();
             fixHudModels();

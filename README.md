@@ -11,6 +11,8 @@ Adds support for ultrawide resolutions and additional features.
 - Centered 16:9 HUD
 - Shots spread as widely at every resolution as at 1280x720, so weapons are less accurate at high resolutions than without the mod
 - Units evade shots at every resolution, not only at 1280x720
+- Units that evade have as much time to get out of the way at every frame rate as at 30 FPS
+  - Without the mod, the first bullet often still hits them above 30 FPS
 - The command map cursor selects units as easily at high resolutions as at 1280x720
 - Sharper picture: removes a slight blur the game puts over everything, text included
 - No long freeze when the book opens, or when a dialogue or a potential's cut-in starts
