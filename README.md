@@ -7,22 +7,23 @@ Adds support for ultrawide resolutions and additional features.
 
 ## Fixes
 - Support for ultrawide resolutions
-- Borderless fullscreen
 - Centered 16:9 HUD
-- Shots spread as widely at every resolution as at 1280x720, so weapons are less accurate at high resolutions than without the mod
+- Borderless fullscreen
+- Sharper picture: removes a slight blur the game puts over everything, text included
+- No bright line at the bottom edge of the Objectives screen
 - Units evade shots at every resolution, not only at 1280x720
 - Units that evade have as much time to get out of the way at every frame rate as at 30 FPS
   - Without the mod, the first bullet often still hits them above 30 FPS
+- Shots spread as widely at every resolution as at 1280x720
+  - Weapons are therefore less accurate at high resolutions than without the mod
 - The command map cursor selects units as easily at high resolutions as at 1280x720
-- Sharper picture: removes a slight blur the game puts over everything, text included
 - No long freeze when the book opens, or when a dialogue or a potential's cut-in starts
   - Only in a window or borderless
-- No bright line at the bottom edge of the Objectives screen
+- Plugging in or removing a USB stick no longer freezes the game
+  - A controller still causes a very short pause
 - PlayStation button prompts for DualShock 4 and DualSense
   - Turn Steam Input off and set up the controller in the game's launcher
   - Share, Options, L3 and R3 still show as numbers
-- Plugging in or removing a USB stick no longer freezes the game
-  - A controller still causes a very short pause
 - Large Address Aware (4 GB patch, applied automatically)
 
 ## Build and Install
