@@ -182,6 +182,11 @@ namespace {
     bool saveLoadBarsHooked = false;
     /// The launcher's "windowed" setting from `system_config.xml` (`0x01b940ac`), 1 for a windowed device.
     i32* windowedSetting = nullptr;
+    /// The game's renderer (`0x01b843c0`); +0x80 is 1 while its device is windowed.
+    uintptr_t* renderer = nullptr;
+    /// FUN_004046f0: adds a main memory copy of a render target to the game's list, `(list, id, target)`.
+    using CopyRenderTargetFn = void(__stdcall*)(uintptr_t, uintptr_t, uintptr_t);
+    CopyRenderTargetFn copyRenderTarget = nullptr;
     /// SpeedGrass frustum inputs: `aspect * vfov` and `aspect`.
     f32* grassAngle = nullptr;
     f32* grassAspect = nullptr;
@@ -468,11 +473,11 @@ bool patchLargeAddressAware(const std::filesystem::path& exe) {
  * @brief Gives the game 4 GB of address space instead of 2 GB by making Valkyria.exe large-address-aware.
  *
  * @details
- * Every render target is `W x W`, and the PC port keeps CPU heap copies of four of them to restore them after a
- * device Reset (`FUN_004046f0`), each refreshed through a full-size `4 * W * W` byte SYSTEMMEM readback: about
- * 900 MB of copies plus 225 MB blocks at 7680 wide, more than a 32-bit exe without the flag can fit next to the
- * rest of the game. The game's D3D error report then crashes on the failed readback (it indexes its 11-entry
- * name table with kind 11).
+ * Every render target is `W x W`, and in exclusive full screen the PC port keeps CPU heap copies of four of them to
+ * restore them after a device Reset (`fixRenderTargetCopies`), each refreshed through a full-size `4 * W * W` byte
+ * SYSTEMMEM readback: about 900 MB of copies plus 225 MB blocks at 7680 wide, more than a 32-bit exe without the flag
+ * can fit next to the rest of the game. The game's D3D error report then crashes on the failed readback (it indexes
+ * its 11-entry name table with kind 11).
  *
  * Windows reads IMAGE_FILE_LARGE_ADDRESS_AWARE from the exe header when the process starts. When this process
  * started without it, the exe is patched on disk (`patchLargeAddressAware`) at the entry of WinMain
@@ -616,6 +621,72 @@ void fixDisplayMode() {
             u32* args = reinterpret_cast<u32*>(ctx.esp);
             args[1] = 0;
             args[2] = WS_POPUP | WS_VISIBLE | WS_SYSMENU;
+        }
+    );
+}
+
+/**
+ * @brief Removes the freezes when a dialogue starts or the book opens, by not copying render targets to main memory
+ * in a window.
+ *
+ * @details
+ * A device Reset empties every render target. The game can redraw all but four: the two canvas targets, which hold the
+ * still picture behind a dialogue, and the two pages of the book. It keeps a copy of those in main memory:
+ * `FUN_004046f0` adds one to a list, `FUN_004047c0` refreshes it at every dialogue, still picture and page turn, and
+ * `FUN_007f1b00` puts them back after a Reset. Each refresh waits for the whole target to come back
+ * from the video card, 14 MB at 1920x1080 and 225 MB at 7680x2160.
+ *
+ * Exclusive full screen needs the copies, because every Alt+Tab loses the device. In a window Alt+Tab does not, so there
+ * no copy is added, and without one the game's refresh and restore do nothing.
+ *
+ * Alt+Enter switches between the two while the game runs (`FUN_005cd380`, `0x00821d90`). So the refresh adds a missing
+ * copy when the device is no longer windowed. A copy that exists is always kept up to date.
+ *
+ * Known limit: the switch from a window to full screen is a Reset too, and there is no copy yet at that moment. The
+ * picture behind an open dialogue, cut-in or order card, the portrait of a character who is not speaking, and a book
+ * page that is turning can then be wrong until it ends. The same happens when a windowed device is lost for another
+ * reason.
+ *
+ * How was this found?
+ * From the book to the first battle at 7680x2160, every frame longer than 100 ms contained such a read. The two long
+ * frames at the start of a potential's cut-in did too: it is a dialogue as well (`FUN_00636920`).
+ *
+ * @return void
+ */
+void fixRenderTargetCopies() {
+    // The list has no copy with this id: `xor eax, eax; mov [ebp-8], eax; ...`, right after the search loop.
+    Utils::SignatureHook addHook {
+        .tag = "fixRenderTargetCopies (add)",
+        .signature = "75 E8    33 C0    89 45 F8    89 45 FC    89 45 08    8D 45 08    50",
+        .offset = 0x02
+    };
+    // After the same search in the refresh, dl is 1 when the list has the copy: `mov eax, [ebp+0xc]; cmp eax, ebx`.
+    Utils::SignatureHook refreshHook {
+        .tag = "fixRenderTargetCopies (refresh)",
+        .signature = "EB 02    B2 01    8B 45 0C    3B C3    0F 84 ?? ?? ?? ??    80 FA 01",
+        .offset = 0x04
+    };
+    if (yml.masterEnable) {
+        renderer = resolveOperand<uintptr_t>("8B 35 ?? ?? ?? ??    39 AE 98 00 00 00    0F 85 ?? ?? ?? ??    39 AE 9C 00 00 00", 0x02);
+        uintptr_t addr = Utils::patternScan(module.address, addHook.signature);
+        copyRenderTarget = addr != 0 ? reinterpret_cast<CopyRenderTargetFn>(addr - 0x2B) : nullptr;
+    }
+    bool enable = renderer != nullptr && copyRenderTarget != nullptr;
+    Utils::injectHook(enable, module, addHook,
+        [](SafetyHookContext& ctx) {
+            if (*reinterpret_cast<i32*>(*renderer + 0x80) != 0) {
+                ctx.eip = reinterpret_cast<uintptr_t>(copyRenderTarget) + 0xBB;    // Its exit for a failed allocation.
+            }
+        }
+    );
+    Utils::injectHook(enable, module, refreshHook,
+        [](SafetyHookContext& ctx) {
+            uintptr_t list = *reinterpret_cast<uintptr_t*>(ctx.ebp + 0x08);
+            uintptr_t target = *reinterpret_cast<uintptr_t*>(ctx.ebp + 0x0C);
+            bool copied = (ctx.edx & 0xFF) != 0;
+            if (!copied && target != 0 && *reinterpret_cast<i32*>(*renderer + 0x80) == 0) {
+                copyRenderTarget(list, ctx.edi, target);
+            }
         }
     );
 }
@@ -2619,6 +2690,7 @@ BOOL APIENTRY DllMain(
             resolveShared();
             fixLargeAddressAware();
             fixDisplayMode();
+            fixRenderTargetCopies();
             fixResolution();
             fixTextLayout();
             fixTalkPanels();
