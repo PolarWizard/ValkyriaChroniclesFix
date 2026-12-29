@@ -46,7 +46,7 @@ namespace FixedStep
     {
         constexpr i32 maxSteps = 4;     ///< Steps per drawn frame at most. A longer debt is dropped.
         constexpr u32 fullStep = 60000 / stepsPerSecond;    ///< The time step in 1/1000 of 1/60 s, as the main loop has it.
-        constexpr std::array channels { &cameraChannel, &modelChannel, &effectChannel, &hudChannel, &inputChannel };
+        constexpr std::array channels { &lookChannel, &cameraChannel, &modelChannel, &effectChannel, &hudChannel, &inputChannel };
 
         std::vector<SafetyHookMid> hooks;
         SafetyHookInline renderHook;

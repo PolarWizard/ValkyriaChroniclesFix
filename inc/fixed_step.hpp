@@ -51,13 +51,14 @@ namespace FixedStep
         void (*close)();        ///< After each frame: puts the real values back.
         void (*forget)();       ///< The next step has nothing to do with the last one: drop what was recorded.
     };
+    extern const Channel lookChannel;
     extern const Channel cameraChannel;
     extern const Channel modelChannel;
     extern const Channel effectChannel;
     extern const Channel hudChannel;
     extern const Channel inputChannel;
 
-    /// Whether the camera jumped in the last step. Set by the camera channel's `capture`, which runs first.
+    /// Whether the camera jumped in the last step. Set by the camera channel's `capture`, which runs before those that use it.
     extern bool cameraCut;
 
     /// Reads the buttons between two steps, so that a step sees what was pressed and released again before it.
