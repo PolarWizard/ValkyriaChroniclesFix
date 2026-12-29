@@ -96,6 +96,7 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
     safetyhook
     spdlog::spdlog
     yaml-cpp
+    gdiplus
 )
 
 if(INSTALL_PATH_OK)

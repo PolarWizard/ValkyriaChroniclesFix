@@ -61,6 +61,13 @@
 #include <bit>
 #include <cstring>
 #include <d3d9.h>
+#include <objidl.h>
+namespace Gdiplus {
+    // gdiplus.h uses the min and max macros, which this build turns off.
+    using std::min;
+    using std::max;
+}
+#include <gdiplus.h>
 
 // Local includes
 #include "utils.hpp"
@@ -178,6 +185,38 @@ namespace {
     /// SpeedGrass frustum inputs: `aspect * vfov` and `aspect`.
     f32* grassAngle = nullptr;
     f32* grassAspect = nullptr;
+
+    /// What a button of a pad is set to in `input_config.xml`: 5 is a plain button, numbered by `index`.
+    struct PadBinding {
+        i32 type;
+        i32 index;
+        i32 direction;
+    };
+    /// FUN_006de4e0: the binding of `button` (0..23, A is 14) for a DirectInput pad, from the pad settings.
+    using PadBindingFn = PadBinding*(__stdcall*)(void*, GUID, i32);
+    PadBindingFn padBinding = nullptr;
+    void* padSettings = nullptr;    ///< The pads of `input_config.xml` (`0x01b940b4`).
+
+    /// The pictures of one button prompt on one DirectInput pad.
+    struct PadPicture {
+        u8* dds;    ///< A DDS file: 128 bytes of header, then BGRA pixels. Null without a picture.
+        GUID pad;   ///< DirectInput product GUID, the USB vendor and product id are in `Data1`.
+        u32 size;
+    };
+
+    /// One entry of the game's table of 168 button prompts, 24 buttons in 7 sizes (`0x01750640`).
+    struct ButtonPrompt {
+        i32 width;
+        i32 height;
+        i32 button;
+        i32 id;
+        u32 fixedPictures[6];   ///< Keyboard, second keyboard and Xbox pad: picture and size.
+        PadPicture* first;      ///< One picture per DirectInput pad.
+        PadPicture* last;
+        u32 unused[2];
+    };
+    static_assert(sizeof(PadPicture) == 0x18 && sizeof(ButtonPrompt) == 0x38);
+    ButtonPrompt* buttonPrompts = nullptr;
 
     /**
      * @brief Reads a 4-byte absolute operand from the instruction bytes of a signature match.
@@ -2367,6 +2406,144 @@ void fixPictureBlur() {
 }
 
 /**
+ * @brief Draws a PlayStation button over a button picture of the game, if the picture belongs to a PlayStation pad.
+ *
+ * @param dds The game's picture: 128 bytes of DDS header, then BGRA pixels. May be null.
+ * @param size Size of the picture in bytes.
+ * @param pad DirectInput product GUID of the pad.
+ * @param button The game's button number, 0 to 23.
+ * @return bool True if a button was drawn.
+ */
+bool drawPlayStationButton(u8* dds, u32 size, const GUID& pad, i32 button) {
+    constexpr i32 atlasSize = 512;
+    constexpr i32 cellSize = 37;
+    constexpr u32 headerSize = 128;
+    // DualShock 4 and DualSense buttons 0 to 7: square, cross, circle, triangle, L1, R1, L2, R2.
+    constexpr i32 cells[][2] = { {3, 97}, {85, 97}, {126, 97}, {44, 97}, {169, 137}, {87, 137}, {210, 137}, {128, 137} };
+    // Product and vendor id: DualShock 4 (first and second model, wireless adapter), DualSense, DualSense Edge.
+    constexpr u32 pads[] = { 0x05C4054C, 0x09CC054C, 0x0BA0054C, 0x0CE6054C, 0x0DF2054C };
+
+    if (dds == nullptr || std::ranges::find(pads, pad.Data1) == std::end(pads)) {
+        return false;
+    }
+    PadBinding* binding = padBinding(padSettings, pad, button);
+    if (binding == nullptr || binding->type != 5 || binding->index < 0 || binding->index >= std::ssize(cells)) {
+        return false;
+    }
+
+    // A DDS header has the height at 12, the width at 16 and the bits per pixel at 88.
+    auto field = [](const u8* file, u32 offset) { return *reinterpret_cast<const i32*>(file + offset); };
+    static std::vector<u8> atlas = [&] {
+        std::vector<u8> data(headerSize + atlasSize * atlasSize * 4);
+        std::ifstream file("data/texture_replace/3358280212318419906.dds", std::ios::binary);
+        if (!file.read(reinterpret_cast<char*>(data.data()), data.size()) ||
+            field(data.data(), 12) != atlasSize || field(data.data(), 16) != atlasSize || field(data.data(), 88) != 32) {
+            spdlog::error("fixPlayStationPrompts : Could not read the button pictures");
+            data.clear();
+        }
+        return data;
+    }();
+    if (atlas.empty() || size < headerSize) {
+        return false;
+    }
+    i32 width = field(dds, 16);
+    i32 height = field(dds, 12);
+    if (width <= 0 || height <= 0 || size != headerSize + static_cast<u64>(width) * height * 4) {
+        return false;
+    }
+
+    auto [x, y] = cells[binding->index];
+    Gdiplus::Bitmap source(cellSize, cellSize, atlasSize * 4, PixelFormat32bppARGB,
+        atlas.data() + headerSize + (y * atlasSize + x) * 4);
+    Gdiplus::Bitmap target(width, height, width * 4, PixelFormat32bppARGB, dds + headerSize);
+    Gdiplus::Graphics graphics(&target);
+    graphics.SetCompositingMode(Gdiplus::CompositingModeSourceCopy);
+    graphics.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+    graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHighQuality);
+    Gdiplus::Status status = graphics.DrawImage(&source, 0, 0, width, height);
+    if (status != Gdiplus::Ok) {
+        spdlog::error("fixPlayStationPrompts : Could not draw a button, GDI+ status {}", static_cast<int>(status));
+    }
+    return status == Gdiplus::Ok;
+}
+
+/**
+ * @brief Shows PlayStation buttons for a PlayStation controller the game reads through DirectInput.
+ *
+ * @details
+ * The original button prompts are baked into the HUD textures and the font. When a texture loads, the game pastes
+ * small pictures over them, once for each input device (`FUN_0081f6a0`, `FUN_0080d2f0`), and every frame shows the
+ * version of the device used last (`FUN_0081f180`). The launcher writes the pictures to `keycap_config.xml`:
+ * keyboard, Xbox pad, and one set for each DirectInput pad in `input_config.xml`. On that last set the buttons are
+ * just numbers, 01 to 40: button 0 is shown as 01.
+ *
+ * The save, load and overwrite screens do not use these pictures. `FUN_00403700` makes its own two with
+ * `FUN_006e3270` whenever another device is used, again with numbers for a DirectInput pad.
+ *
+ * `data/texture_replace/3358280212318419906.dds`, one of the HUD textures, still has the PlayStation buttons of
+ * the original game at the places the game pastes over. This fix scales them into the pictures of PlayStation pads.
+ * Share, Options, L3 and R3 (buttons 8 to 11) keep their numbers, there is no fitting picture for them.
+ *
+ * A PlayStation controller that Steam Input or another program turns into an Xbox pad keeps the Xbox prompts: XInput
+ * does not say what the real controller is.
+ *
+ * How was this found?
+ * `FUN_006dfec0` reads `keycap_config.xml` into the table at `0x01750640`. The numbers come from `FUN_006e2d50`.
+ *
+ * Why it works:
+ * The first hook sits in the game's startup (`FUN_005cd480`), after the pictures are loaded and before the first
+ * texture is. The second sits at the end of `FUN_006e3270`, where every picture the game makes itself is finished and
+ * not yet used. DirectInput gives the USB vendor and product id of every pad, so the controller is known for certain.
+ * Its binding tells which button each picture stands for, also after the player changed the buttons in the launcher.
+ *
+ * @return void
+ */
+void fixPlayStationPrompts() {
+    Utils::SignatureHook hook {
+        .tag = __func__,
+        .signature = "68 ?? ?? ?? ??    E8 ?? ?? ?? ??    8D 8C 24 08 04 00 00    51    E8",
+        .offset = 0x0A
+    };
+    if (yml.masterEnable) {
+        // FUN_006e1610 returns `&prompts[i]`: `xor eax, eax; ret; lea eax, [ecx*8]; sub eax, ecx; lea eax, [eax*8 + prompts]`.
+        buttonPrompts = resolveOperand<ButtonPrompt>("33 C0    C3    8D 04 CD 00 00 00 00    2B C1    8D 04 C5 ?? ?? ?? ??    C3", 0x0F);
+        // FUN_006e3270 calls FUN_006de4e0 with the pad settings as its first argument.
+        std::string call = "51    83 EC 10    8B C4    66 0F D6 00    F3 0F 7E 45 E8    68 ?? ?? ?? ??    66 0F D6 40 08    E8";
+        uintptr_t addr = Utils::patternScan(module.address, call);
+        if (addr != 0) {
+            padSettings = *reinterpret_cast<void**>(addr + 0x10);
+            padBinding = reinterpret_cast<PadBindingFn>(addr + 0x1E + *reinterpret_cast<i32*>(addr + 0x1A));
+        }
+    }
+    Utils::injectHook(buttonPrompts != nullptr && padBinding != nullptr, module, hook,
+        [](SafetyHookContext& ctx) {
+            bool drawn = false;
+            for (ButtonPrompt& prompt : std::span(buttonPrompts, 168)) {
+                for (PadPicture& picture : std::span(prompt.first, prompt.last)) {
+                    drawn |= drawPlayStationButton(picture.dds, picture.size, picture.pad, prompt.button);
+                }
+            }
+            if (drawn) {
+                spdlog::info("fixPlayStationPrompts : Showing PlayStation buttons");
+            }
+        }
+    );
+
+    Utils::SignatureHook hookMade {
+        .tag = __func__,
+        .signature = "53    56    57    B9 ?? ?? ?? ??    E8 ?? ?? ?? ??    83 C4 0C    8B 4D F4    64 89 0D 00 00 00 00    59",
+        .offset = 0x10
+    };
+    Utils::injectHook(padBinding != nullptr, module, hookMade,
+        [](SafetyHookContext& ctx) {
+            // eax is the new picture, ebx points to its size.
+            drawPlayStationButton(reinterpret_cast<u8*>(ctx.eax), *reinterpret_cast<u32*>(ctx.ebx),
+                *reinterpret_cast<GUID*>(ctx.ebp - 0x20), *reinterpret_cast<i32*>(ctx.ebp + 0x08));
+        }
+    );
+}
+
+/**
  * @brief Entry point for a DLL, called by the system when the DLL is loaded or unloaded.
  *
  * @details
@@ -2424,6 +2601,7 @@ BOOL APIENTRY DllMain(
             fixFullscreenSprites();
             fixEffects2d();
             fixPictureBlur();
+            fixPlayStationPrompts();
         }
         catch (const std::exception& e) {
             spdlog::error("DllMain : {}; the fixes installed before this point stay active", e.what());

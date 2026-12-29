@@ -12,6 +12,9 @@ Adds support for ultrawide resolutions and additional features.
 - Units evade shots at every resolution, not only at 1280x720
 - The command map cursor selects units as easily at high resolutions as at 1280x720
 - Sharper picture: removes a slight blur the game puts over everything, text included
+- PlayStation button prompts for DualShock 4 and DualSense
+  - Turn Steam Input off and set up the controller in the game's launcher
+  - Share, Options, L3 and R3 still show as numbers
 - Large Address Aware (4 GB patch, applied automatically)
 
 ## Build and Install
