@@ -15,6 +15,7 @@ Adds support for ultrawide resolutions and additional features.
 - Sharper picture: removes a slight blur the game puts over everything, text included
 - No long freeze when the book opens, or when a dialogue or a potential's cut-in starts
   - Only in a window or borderless
+- No bright line at the bottom edge of the Objectives screen
 - PlayStation button prompts for DualShock 4 and DualSense
   - Turn Steam Input off and set up the controller in the game's launcher
   - Share, Options, L3 and R3 still show as numbers

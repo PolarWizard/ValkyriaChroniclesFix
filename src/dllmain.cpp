@@ -103,7 +103,7 @@ namespace {
      *
      * @details
      * The resolution hook only runs on screens wider than 16:9, so `ultrawide` stays false at 16:9 and
-     * narrower, and every other hook then leaves the game alone.
+     * narrower, and the ultrawide hooks then leave the game alone.
      */
     struct Screen {
         bool ultrawide = false;
@@ -1638,6 +1638,12 @@ struct SpriteVertex {
  * quad with a transparent round hole. It must cover the whole screen, but stretching it would make the hole an
  * ellipse.
  *
+ * Four dimmers are also placed a few units off in the game's own art, so they miss an edge at every resolution, 16:9
+ * included. The one behind the Objectives screen (`val_in_action.hsp` anim 37, layer 2) is 1288x728 at (-5, -9): it ends
+ * at y 719 and leaves a bright line of `H / 720` pixels at the bottom. The others are in briefings:
+ * `vif_briefing_016_0` (9 units short on the right, 11 at the bottom), `vif_briefing_205_0` (5 and 4) and
+ * `vif_briefing_205_1` (2 on the left, 2 at the bottom).
+ *
  * How was this found?
  * `call FUN_007f7190` (cmd, vertices) at `0x007e1d70` is the one point where a layer's corners and its world
  * matrix (the current env's top matrix) are both known. Screen-space envs have bit 0x8000 set in
@@ -1645,11 +1651,13 @@ struct SpriteVertex {
  *
  * Why it works:
  * In a screen-space env with the centered map, the visible screen spans virtual `xl = 640 - 640 * W / W169` to
- * `xr = 640 + 640 * W / W169`. A layer whose world rect spans 0..1280 (within 8 units):
- * - **Fill** (du <= 0.2, or near-black and du < 0.7): its left and right edges move to `xl` and `xr`.
+ * `xr = 640 + 640 * W / W169`. A layer whose world rect spans 0..1280 (within 12 units):
+ * - **Fill** (du <= 0.2, or near-black and du < 0.7): its left and right edges move to `xl` and `xr`. If it also spans
+ *   0..720 (within 12 units), its top and bottom edges move to 0 and 720.
  * - **Scope mask** (full UV, exactly 0..1280 x 0..720): two extra quads made of its edge texel column cover
  *   `[xl, 0]` and `[1280, xr]`, so the hole keeps its shape.
  * - **Art**: unchanged.
+ * Without the centered map (16:9, or `hud: false`) `xl` and `xr` are 0 and 1280, and only the fills change.
  *
  * @return void
  */
@@ -1659,8 +1667,7 @@ void fixFullscreenSprites() {
         .signature = "52    0B D9    56    89 9C 24 A8 00 00 00    E8 ?? ?? ?? ??    8B 7C 24 30",
         .offset = 0x0B
     };
-    bool enable = yml.masterEnable && yml.hud && emitQuad != nullptr &&
-        engine.currentEnv != nullptr && engine.displaySize != nullptr;
+    bool enable = yml.masterEnable && emitQuad != nullptr && engine.currentEnv != nullptr && engine.displaySize != nullptr;
     Utils::injectHook(enable, module, hook,
         [](SafetyHookContext& ctx) {
             uintptr_t env = *engine.currentEnv;
@@ -1669,7 +1676,7 @@ void fixFullscreenSprites() {
                 return;
             }
             uintptr_t scr = *reinterpret_cast<uintptr_t*>(env + 0x5C);
-            if (!centredMap(scr, env)) {
+            if (scr == 0 || (screen.hudCentred && !centredMap(scr, env))) {
                 return;
             }
             f32 dw = engine.displaySize[0];
@@ -1677,7 +1684,7 @@ void fixFullscreenSprites() {
             f32 half = dw / (2.0f * *reinterpret_cast<f32*>(scr + 0x88));
             f32 xl = center - half;
             f32 xr = center + half;
-            if (xl > -0.5f) {
+            if (!screen.hudCentred && (std::fabs(xl) >= 0.5f || std::fabs(xr - 1280.0f) >= 0.5f)) {
                 return;
             }
             uintptr_t stack = *reinterpret_cast<uintptr_t*>(env + 0x1E0);
@@ -1707,7 +1714,7 @@ void fixFullscreenSprites() {
                     right[rights++] = i;
                 }
             }
-            if (lefts != 2 || rights != 2 || !(x0 <= 8.0f && x1 >= 1272.0f)) {
+            if (lefts != 2 || rights != 2 || !(x0 <= 12.0f && x1 >= 1268.0f)) {
                 return;
             }
             auto localX = [m](f32 world, const SpriteVertex& p) { return (world - m[12] - p.y * m[4] - p.z * m[8]) / m[0]; };
@@ -1721,7 +1728,7 @@ void fixFullscreenSprites() {
 
             bool mask = du >= 0.99f && vMax - vMin >= 0.99f && std::fabs(x0) < 1.0f && std::fabs(x1 - 1280.0f) < 1.0f &&
                 std::fabs(y0) < 1.0f && std::fabs(y1 - 720.0f) < 1.0f;
-            if (mask) {
+            if (mask && xl <= -0.5f) {
                 std::array<SpriteVertex, 4> leftPad{};
                 std::array<SpriteVertex, 4> rightPad{};
                 for (u32 i = 0; i < 4; i++) {
@@ -1758,6 +1765,12 @@ void fixFullscreenSprites() {
             }
             for (u32 i : right) {
                 v[i].x = localX((std::max)(x1, xr + 1.0f), v[i]);
+            }
+            if (y0 <= 12.0f && y1 >= 708.0f) {
+                for (u32 i = 0; i < 4; i++) {
+                    f32 y = yw[i] - y0 < y1 - yw[i] ? (std::min)(y0, -1.0f) : (std::max)(y1, 721.0f);
+                    v[i].y += (y - yw[i]) / m[5];
+                }
             }
         }
     );
