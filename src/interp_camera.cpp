@@ -42,6 +42,9 @@ namespace FixedStep
     {
         uintptr_t* server = nullptr;    ///< `0x0198a33c`: ShEnvServer, owns the scenes and their cameras.
         uintptr_t* cutScene = nullptr;  ///< `0x01b83ffc`: its list at `+0x64` replaces the camera of talk scenes.
+        uintptr_t* battle = nullptr;    ///< `0x01b833f4`: SlgCameraSystem, moves the camera of a battle.
+        uintptr_t jumpedCamera = 0;     ///< The battle's camera, if the game put it at a place at once in this step.
+        f32 smallestJump = 0.0f;        ///< If it moved farther than this then, it was a jump.
 
         using Point = std::array<f32, 4>;
 
@@ -64,6 +67,7 @@ namespace FixedStep
             bool talk;                  ///< The camera of a talk scene.
             Pose pose;
             f32 fov;
+            bool steered;               ///< The camera of a battle, looking where the camera system wants it to.
             f32 moved = 0.0f;           ///< How far the eye and the target moved in this step, added up.
             const View* last = nullptr; ///< The same view in the step before, if it can be blended.
         };
@@ -101,7 +105,10 @@ namespace FixedStep
                     }
                 }
                 if (camera != 0 && screen != 0) {
-                    views.push_back({ scene, camera, screen, talk, field<Pose>(camera, 0x50), field<f32>(screen, 0x54) });
+                    Pose pose = field<Pose>(camera, 0x50);
+                    bool steered = *battle != 0 && camera == field<uintptr_t>(*battle, 0x90) &&
+                        distance(pose.target, field<Point>(*battle, 0x140)) == 0.0f;
+                    views.push_back({ scene, camera, screen, talk, pose, field<f32>(screen, 0x54), steered });
                 }
             }
         }
@@ -110,30 +117,39 @@ namespace FixedStep
          * @brief Whether the camera jumped to another place instead of moving there.
          *
          * @details
-         * A cut moves the camera far and much farther than the step before did. Moves are measured in distances between
-         * eye and target, which stand for how far away the things in the picture are. Down a tank's gun the target is
-         * only 1 unit away and the camera shakes by 5, hence the minimum of 20. Talk scenes come as close as 8 units.
+         * In a battle the game tells: see `findCameras`. What it does not mark there is a move, however fast: aiming, a dive
+         * from the map and turning with the mouse start at full speed. The mouse moved the camera by up to 1.75, half a turn
+         * makes 2, and a talk scene that puts it elsewhere without a mark made 9, hence the limit of 3. A cut in a scripted
+         * scene of the desert battle was 1.12 and rolled the camera by 29 degrees. The mouse rolled it by 12 at most, so
+         * with more than 22 the limit is 1. All this only holds while the target is where the camera system wants it. The
+         * opening of a battle moves the same camera on its own.
+         *
+         * Not recognized, and so blended within one step: the camera behind a tank's gun was put 15 units further two times.
+         *
+         * For all others, a cut moves the camera far and much farther than the step before did. Moves are measured in
+         * distances between eye and target, which stand for how far away the things in the picture are. Down a tank's gun the
+         * target is only 1 unit away and the camera shakes by 5, hence the minimum of 20. Talk scenes come as close as 8 units.
          *
          * The limits come from the cameras of more than 200000 logged steps: the map, running, tanks, aiming, shots,
          * enemy phases, briefings and the openings of four battles.
-         * - Cuts were a zoom by 1.42 or more, or a move by 0.26 or more that also changed the distance by 11% or more.
-         *   Going to or from aiming starts with a move by up to 0.19.
-         * - The player can turn the camera faster than that with the mouse, but the distance stays: it changed by 2% in
-         *   a turn by 15 degrees and by 7% in one by 30 degrees, where the ground was in the way.
+         * - Cuts were a zoom by 1.42 or more, also in a battle, or a move by 0.26 or more that also changed the distance by
+         *   11% or more.
          * - The camera of a talk scene stands or drifts, by at most 0.05 per step. Its cuts were 0.17 or more, some at
          *   the same distance.
-         * - A dive from the map to a unit ends at full speed with a move by 0.95. Only the step before tells it from a
-         *   cut.
          *
-         * Not recognized: the camera that watches an enemy run can hop around an obstacle, by 0.13 and 0.22 in the logs.
-         * That is the same as a fast turn by the player, so it is blended within one step. A cut of one camera holds back
-         * all blending for its step, also when only a portrait beside the main picture changed.
+         * A cut of one camera holds back all blending for its step, also when only a portrait beside the main picture changed.
          */
         bool isCut(const View& view, const View& last) {
             f32 now = distance(view.pose.eye, view.pose.target);
             f32 before = distance(last.pose.eye, last.pose.target);
             f32 size = (std::max)({ now, before, view.talk ? 10.0f : 20.0f });
             f32 limit = view.talk ? 0.1f : std::abs(now - before) > 0.08f * size ? 0.22f : 1.0f;
+            if (view.steered && last.steered) {
+                limit = std::abs(static_cast<i16>(view.pose.roll - last.pose.roll)) > 4000 ? 1.0f : 3.0f;
+            }
+            if (view.camera == jumpedCamera && view.moved > smallestJump) {
+                return true;
+            }
             return std::abs(std::log(view.fov / last.fov)) > 0.3f || (view.moved > limit * size && view.moved > 3.0f * last.moved);
         }
 
@@ -159,6 +175,7 @@ namespace FixedStep
                     view.last = &*last;
                 }
             }
+            jumpedCamera = 0;
         }
 
         void open(f32 alpha, bool cut) {
@@ -207,6 +224,14 @@ namespace FixedStep
          * `FUN_005d11b0`, which looks the scene up in the cut scene's list. `FUN_00624ee0` searches the same list and
          * starts with its address.
          *
+         * `FUN_0044cab0`, the update of SlgCameraSystem, moves the eye (`+0x100`) and the target (`+0x140`) of the camera at
+         * `+0x90` towards their goals, unless bit 2 of the flags at `+0x380` tells to put them there at once. The game sets
+         * it whenever another unit is shown and when the camera that watches an enemy run hops around an obstacle. The hook at
+         * `0x0044cc8d` is at the test of that bit. The game also sets it when the camera is there already. `FUN_0043cf10`
+         * makes the camera follow a shot and puts it there itself, at `0x0043d039`. Often it stands there already and only
+         * starts to shake, by up to 13 units, while the jumps were 80 or more. The constructor `FUN_0044c6f0` stores the
+         * object's address, the destructor clears it.
+         *
          * Why it works:
          * `FUN_00814bd0` makes the view matrix from eye, target, up and roll when `+0xa4` is set, and all passes of a
          * scene, also shadows, grass and trees, take the view from there and the field of view from the screen at
@@ -217,6 +242,20 @@ namespace FixedStep
         void findCameras() {
             server = *reinterpret_cast<uintptr_t**>(find("53    8B 1D ?? ?? ?? ??    56    57    33 F6    8D BB 80 00 00 00") + 0x03);
             cutScene = *reinterpret_cast<uintptr_t**>(find("A1 ?? ?? ?? ??    85 C0    74 1F    8B 40 64    33 C9    85 C0    74 16    39 10") + 0x01);
+            battle = *reinterpret_cast<uintptr_t**>(find("89 3D ?? ?? ?? ??    D9 97 70 05 00 00") + 0x02);
+            uintptr_t place = find("F6 87 80 03 00 00 04    74 23");
+            uintptr_t followShot = find("83 BF EC 00 00 00 04    8D 8F C0 01 00 00    74 06") + 0x15;
+
+            hook(place, [](SafetyHookContext& ctx) {
+                if ((field<u32>(ctx.edi, 0x380) & 4) != 0) {
+                    jumpedCamera = field<uintptr_t>(ctx.edi, 0x90);
+                    smallestJump = 1.0f;
+                }
+            });
+            hook(followShot, [](SafetyHookContext& ctx) {
+                jumpedCamera = field<uintptr_t>(ctx.ebx, 0x90);
+                smallestJump = 20.0f;
+            });
         }
     }
 

@@ -56,13 +56,18 @@ namespace FixedStep
          * @brief How far an element may jump in one step and still be blended, in units of the 1280x720 HUD.
          *
          * @details
-         * A portrait that takes the place of another one jumps. What goes on moving as in the step before does not.
+         * A portrait that takes the place of another one jumps. What goes on moving as in the step before does not. At a
+         * turn change the medallion of the turn counter and its digits jump by 190 and 208. A marker that starts to slide
+         * with the command map moves by up to 170 in most of the logged steps, and by 230 in a few.
          */
-        constexpr f32 maxJump = 100.0f;
+        constexpr f32 maxJump = 180.0f;
 
         /// The same for what stands at a place in the world, in the world's units. On the screen it moves as fast as the
         /// player turns the camera, so there the distance tells nothing.
         constexpr f32 maxWorldJump = 600.0f / stepsPerSecond;
+
+        /// Corners of a part of a sprite: each one is a rectangle.
+        constexpr size_t partSize = 4;
 
         enum class Kind { sprite, text, lines, fade };
 
@@ -72,7 +77,7 @@ namespace FixedStep
             Kind kind = Kind::sprite;           ///< `sprite` also stands for a texture.
             std::optional<Place> place;         ///< Where it is in the world, if the game projects it.
             Corner textPosition{};              ///< The position that is part of the text's vertices.
-            Corner moved{};                     ///< The last step's move, with that of the first corner.
+            std::vector<Corner> moved;          ///< The last step's move of each part's first corner.
             Matrix matrix{}, matrixBefore{};
             std::vector<Vertex> vertices, verticesBefore;
         };
@@ -124,27 +129,40 @@ namespace FixedStep
             return std::hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) > maxWorldJump;
         }
 
-        /// Sets where `element` was a step ago, or leaves it where it is if it has nothing to do with `before`.
+        /// Sets where `element` was a step ago, or leaves it where it is if it has nothing to do with `before`. A sprite can
+        /// have parts that jump while others stand still, as the medallion on the bar with the command points does.
         void connect(Element& element, const Element& before) {
             Matrix from = before.matrix;
             f32 textX = before.textPosition[0] - element.textPosition[0];
             f32 textY = before.textPosition[1] - element.textPosition[1];
             from[12] += textX * from[0] + textY * from[4];
             from[13] += textX * from[1] + textY * from[5];
-            f32 jump = 0.0f;
-            for (size_t i = 0; i < element.moved.size(); i++) {
-                element.moved[i] = element.matrix[12 + i] - from[12 + i];
-                if (element.kind != Kind::text && !element.vertices.empty() && !before.vertices.empty()) {
-                    element.moved[i] += element.vertices[0].corner[i] - before.vertices[0].corner[i];
+            bool sameParts = element.vertices.size() == before.vertices.size();
+            bool byVertices = element.kind != Kind::text && !element.vertices.empty() && !before.vertices.empty();
+            size_t parts = byVertices && sameParts ? (element.vertices.size() + partSize - 1) / partSize : 1;
+            std::vector<bool> jumped(parts);
+            for (size_t part = 0; part < parts; part++) {
+                Corner moved{};
+                Corner movedBefore = part < before.moved.size() ? before.moved[part] : Corner{};
+                f32 jump = 0.0f;
+                for (size_t i = 0; i < moved.size(); i++) {
+                    moved[i] = element.matrix[12 + i] - from[12 + i];
+                    if (byVertices) {
+                        moved[i] += element.vertices[part * partSize].corner[i] - before.vertices[part * partSize].corner[i];
+                    }
+                    jump = (std::max)(jump, (std::min)(std::abs(moved[i]), std::abs(moved[i] - movedBefore[i])));
                 }
-                jump = (std::max)(jump, (std::min)(std::abs(element.moved[i]), std::abs(element.moved[i] - before.moved[i])));
+                element.moved.push_back(moved);
+                jumped[part] = !element.place && jump > maxJump;
             }
-            if (changedPlace(element, before) || (!element.place && jump > maxJump)) {
+            if (changedPlace(element, before) || std::ranges::find(jumped, false) == jumped.end()) {
                 return;
             }
             element.matrixBefore = from;
-            if (element.vertices.size() == before.vertices.size()) {
-                element.verticesBefore = before.vertices;
+            for (size_t i = 0; sameParts && i < element.vertices.size(); i++) {
+                if (parts == 1 || !jumped[i / partSize]) {
+                    element.verticesBefore[i] = before.vertices[i];
+                }
             }
         }
 

@@ -126,11 +126,9 @@ namespace FixedStep
                     turned |= XMVectorGetX(XMVector3Dot(bone.r[axis], bones[i].r[axis])) < 0.0f;
                 }
                 if (turned) {
-                    if (i == 0 && model.count > 1) {
-                        return;
-                    }
                     turnedBones++;
-                    // Spinning debris: the way there is not known, but the position still is.
+                    // Spinning debris, or the root and up to two more bones of a soldier who is hit: the way there is not
+                    // known, but the position still is.
                     bone = { bones[i].r[0], bones[i].r[1], bones[i].r[2], bone.r[3] };
                 }
                 from[model.first + i] = bone;
@@ -240,7 +238,7 @@ namespace FixedStep
      * @details
      * All models go through one item type: soldiers, tanks, weapons, houses, debris, and the models in menus. The bones
      * are blended into a copy, and while a frame is drawn the model's record points to the copy. A model is drawn as the
-     * last step left it if it is new, if it jumped, turned around or took another pose at once, or if the camera did.
+     * last step left it if it is new, if it jumped or took another pose at once, or if the camera jumped.
      *
      * How was this found?
      * `FUN_00819540` adds an item to a canvas' draw list and copies the world matrix into it. Its four callers that draw
