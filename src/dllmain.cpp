@@ -2324,6 +2324,49 @@ void fixGrassCulling() {
 }
 
 /**
+ * @brief Removes the slight blur over the whole picture.
+ *
+ * @details
+ * The game draws its frame into a texture and copies it 1:1 to the back buffer at the end. In D3D9 a pixel's center
+ * lies half a pixel away from the center of the texel at the same coordinates, so a 1:1 copy has to shift its quad by
+ * half a pixel. This copy does not. With its linear filter every pixel becomes the average of four, HUD and text
+ * included.
+ *
+ * How was this found?
+ * `FUN_00584610` and its clone `FUN_0056c2c0` push the box offset (`0x01b94814`, `0x01b94818`) as x and y and
+ * texture coordinates that start at 0 for the copy. The 2D projection adds no offset either. The game's own post
+ * passes (`FUN_005d6ff0`) do add half a texel.
+ *
+ * Why it works:
+ * Moving the quad by half a pixel up and left puts every pixel's center on the center of its texel, so the linear
+ * filter returns that texel unchanged. The quad still covers the center of every pixel.
+ *
+ * @return void
+ */
+void fixPictureBlur() {
+    // The call of the copy, with x at [esp] and y at [esp+4].
+    // The instruction after it is left out of the signatures: `fixMovieBars` hooks it.
+    Utils::SignatureHook hook {
+        .tag = "fixPictureBlur",
+        .signature = "D9 1C 24    E8 ?? ?? ?? ??    ?? ?? ?? ?? ?? ??    8B 04 95 ?? ?? ?? ??    83 C4 20    33 F6",
+        .offset = 3
+    };
+    Utils::SignatureHook cloneHook {
+        .tag = "fixPictureBlur (clone)",
+        .signature = "D9 1C 24    E8 ?? ?? ?? ??    ?? ?? ?? ?? ?? ??    8B 04 95 ?? ?? ?? ??    33 F6    3B C7",
+        .offset = 3
+    };
+    auto callback = [](SafetyHookContext& ctx) {
+        f32* args = reinterpret_cast<f32*>(ctx.esp);
+        args[0] -= 0.5f;
+        args[1] -= 0.5f;
+    };
+    bool enable = yml.masterEnable;
+    Utils::injectHook(enable, module, hook, callback);
+    Utils::injectHook(enable, module, cloneHook, callback);
+}
+
+/**
  * @brief Entry point for a DLL, called by the system when the DLL is loaded or unloaded.
  *
  * @details
@@ -2380,6 +2423,7 @@ BOOL APIENTRY DllMain(
             fixBookPageMesh();
             fixFullscreenSprites();
             fixEffects2d();
+            fixPictureBlur();
         }
         catch (const std::exception& e) {
             spdlog::error("DllMain : {}; the fixes installed before this point stay active", e.what());
