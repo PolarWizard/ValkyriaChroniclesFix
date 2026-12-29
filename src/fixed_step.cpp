@@ -30,6 +30,7 @@
 #include <windows.h>
 #include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <format>
 #include <ranges>
 #include <stdexcept>
@@ -67,17 +68,44 @@ namespace FixedStep
             uintptr_t flipEnd = 0;                  ///< `0x005cf73f`: behind the flip of the water targets.
         } game;
 
+        /// The last measurements of something, zeros at first.
+        template <size_t Size>
+        struct Recent {
+            std::array<i64, Size> values{};
+            size_t next = 0;
+
+            void add(i64 value) {
+                values[next] = value;
+                next = (next + 1) % Size;
+            }
+
+            /// The value that `rank` others are not above. A few outliers do not change it.
+            i64 ranked(size_t rank) const {
+                auto sorted = values;
+                std::ranges::sort(sorted);
+                return sorted[rank];
+            }
+        };
+
         /// All times are in ticks of the performance counter.
         struct Clock {
             i64 frequency = 0;
             i64 stepPeriod = 0;
-            i64 framePeriod = 0;
+            i64 framePeriod = 0;    ///< The shortest time between two frames, by the refresh rate of the settings.
             i64 stepDue = 0;        ///< When the next step is due. The last one was due a step period earlier.
-            i64 frameDue = 0;       ///< When the frame being prepared is due.
-            i64 lastFrame = 0;      ///< When the frame before it was due.
+            i64 frameStart = 0;     ///< When to start drawing the frame being prepared.
+            i64 frameDue = 0;       ///< The time that frame shows, see [`expectFrame`].
+            i64 lastFrame = 0;      ///< The time the frame before it showed.
+            i64 firstFrame = 0;     ///< The time the first frame of the last step showed.
+            i64 stepStart = 0;      ///< When the running step has started.
+            i32 frames = 0;         ///< Frames drawn in the running step.
             bool skipFrame = false; ///< The running step is not presented.
+            bool presented = false; ///< [`render`] has presented all frames of the running step.
             bool recorded = false;  ///< The channels recorded the last step.
             u32 shortestStep = fullStep;    ///< The next step may be as short as this, if a frame is.
+            Recent<3> firstTimes;   ///< How long the first frame of a step took, from its start to the next one's.
+            Recent<5> frameTimes;   ///< The same for the other frames.
+            Recent<16> stepTimes;   ///< How long the steps took until they could be drawn.
         } clock;
 
         i64 now() {
@@ -122,7 +150,7 @@ namespace FixedStep
          * @brief How short the next step may be, by what the last one has drawn.
          *
          * @details
-         * With at most one picture there is nothing to blend: a black screen, a logo or a movie. A step is one frame then.
+         * With at most one picture there is nothing to blend: a black screen or a logo. A step is one frame then.
          * Behind an opaque fade the game counts updates before it goes on, and nothing can be seen. The steps are as long as
          * at 60 FPS then. A fade that is not at its usual depth (`+0x88`, usually `+0x90`) may be behind a text or a picture.
          */
@@ -185,11 +213,75 @@ namespace FixedStep
         } drawState;
 
         /**
+         * @brief Measures the frame that has just been presented. The next one can start now, but not before the time the
+         * refresh rate of the settings allows.
+         *
+         * @param first Whether it was the first one of its step.
+         */
+        void endFrame(bool first) {
+            i64 start = (std::max)(clock.frameStart + clock.framePeriod, now());
+            i64 frameTime = start - clock.frameStart;
+            if (first) {
+                clock.firstTimes.add(frameTime);
+            }
+            if (!first || frameTime > clock.stepPeriod * 3 / 4) {   // so long that there may be no other frames
+                clock.frameTimes.add(frameTime);
+            }
+            clock.frameStart = start;
+        }
+
+        /**
+         * @brief The time the next frame has to show, so that things move as far as the time it is on the screen.
+         *
+         * @details
+         * Present waits for the display or the graphics card, so a frame can take longer than `framePeriod`. How long the
+         * last ones took is known when the next one starts. The display shows them evenly even if Present returns a little
+         * early or late, so a small error is made up slowly. One of more than 2/5 of a frame is not noise: a frame may take
+         * half or twice as long from now on. It is made up at once.
+         * The step runs within its first frame. If that makes the frame late every time, it shows a later time.
+         */
+        i64 expectFrame(bool first) {
+            i64 frameTime = clock.frameTimes.ranked(2);
+            i64 late = clock.frameStart - (clock.frameDue + frameTime);
+            i64 due = clock.frameStart - (std::abs(late) > frameTime * 2 / 5 ? 0 : late - late / 4);
+            if (first) {
+                due += std::clamp(clock.firstTimes.ranked(0) - frameTime, 0LL, clock.stepPeriod);
+            }
+            return (std::max)(due, clock.frameDue);
+        }
+
+        /// How long after a frame that shows the last step in full the next step is due: room for small errors.
+        i64 margin() {
+            return clock.stepPeriod / 64;
+        }
+
+        /**
+         * @brief Moves the steps so that the last frame of each shows it in full, if a step is a whole number of frames.
+         *
+         * @details
+         * Otherwise a late frame decides how old the picture is from then on, up to one frame. The last step tells whether
+         * a whole number fits. The steps move by 2% of their length at most, which cannot be seen and keeps the speed of the
+         * game when frames are late all the time.
+         */
+        void alignStep() {
+            i64 span = clock.frameDue - clock.firstFrame;
+            if (clock.frames == 0 || std::abs(span - clock.stepPeriod) > clock.stepPeriod / 100) {
+                return;
+            }
+            i64 frameTime = span / clock.frames;
+            i64 early = (clock.stepDue - clock.frameDue - margin()) % frameTime;
+            if (early > frameTime / 2) {
+                early -= frameTime;
+            }
+            clock.stepDue -= std::clamp(early, -clock.stepPeriod / 50, clock.stepPeriod / 50);
+        }
+
+        /**
          * @brief Decides what the next pass of the main loop is for, and waits until it is time for it.
          *
          * @details
-         * The step a frame needs runs shortly before the frame is due, so that the frame is not late by the length
-         * of the step (about 1 ms, below 2 ms in 95% of the steps measured).
+         * The step a frame needs runs shortly before the frame starts, so that the frame is not late by the length of the
+         * step. How long that is differs between scenes and PCs, so it is measured: only 2 of the last 16 steps took longer.
          */
         void beginStep(SafetyHookContext& ctx) {
             i64 time = now();
@@ -206,18 +298,33 @@ namespace FixedStep
             clock.recorded = false;
 
             if (loading) {
-                clock.frameDue = time;
+                clock.frameStart = clock.frameDue = time;
+            }
+            else if (clock.presented) {
+                if (time - clock.frameStart > clock.frequency / 500) {
+                    clock.frameStart = time;    // the end of the last pass took long, so the frame starts later
+                }
+                clock.frameDue = expectFrame(true);
             }
             else if (!clock.skipFrame) {
-                // After a step without canvases, which draws once at any frame rate, `stepDue` is the latest.
-                clock.frameDue = (std::max)({ clock.frameDue + clock.framePeriod, clock.stepDue, time });
+                // After loading, and after a step without canvases, which draws once at any frame rate.
+                clock.frameStart = clock.frameDue = (std::max)({ clock.frameStart + clock.framePeriod, clock.stepDue, time });
             }
+            clock.presented = false;
             if (loading || clock.frameDue - clock.stepDue >= maxSteps * clock.stepPeriod) {
                 clock.stepDue = clock.frameDue;
             }
             clock.stepDue += passTime * clock.frequency / 60000;
             clock.skipFrame = clock.stepDue <= clock.frameDue;
-            waitUntil(clock.frameDue - clock.frequency * 3 / 1000);
+            if (!clock.skipFrame) {
+                if (passTime == fullStep) {
+                    alignStep();
+                }
+                clock.firstFrame = clock.frameDue;
+            }
+            clock.frames = 0;
+            waitUntil(clock.frameStart - clock.stepTimes.ranked(13) - clock.frequency / 2000);
+            clock.stepStart = now();
 
             ctx.esi = passTime;
             ctx.eip = game.limiterEnd;
@@ -228,7 +335,8 @@ namespace FixedStep
             f32 step = *game.timeSteps[0];  // of the running step, which can be a shorter one
             f32 ticks = static_cast<f32>(clock.frequency) / 60.0f;
             f32 sinceLast = static_cast<f32>(clock.frameDue - clock.lastFrame) / ticks;
-            f32 alpha = std::clamp(1.0f - static_cast<f32>(clock.stepDue - clock.frameDue) / (step * ticks), 0.0f, 1.0f);
+            f32 timeLeft = static_cast<f32>(clock.stepDue - margin() - clock.frameDue) / ticks;
+            f32 alpha = std::clamp(1.0f - timeLeft / step, 0.0f, 1.0f);
             clock.lastFrame = clock.frameDue;
 
             setTimeSteps((std::min)(sinceLast, maxSteps * stepTime));
@@ -246,8 +354,8 @@ namespace FixedStep
          * @brief Replaces `FUN_0056bb40`, which turns the finished draw lists of a step into Direct3D calls.
          *
          * @details
-         * Draws every frame that is due before the next step. The last one is left to the game, which ends its scene
-         * and presents it.
+         * Draws and presents every frame that is due before the next step. How long Present waits is only known afterwards,
+         * so the last frame is presented here too, and the main loop's Present is skipped.
          */
         void __cdecl render() {
             clock.shortestStep = shortestStep();
@@ -255,26 +363,30 @@ namespace FixedStep
                 channel->capture();
             }
             clock.recorded = true;
+            clock.stepTimes.add(now() - clock.stepStart);
             if (clock.skipFrame) {
                 return;
             }
             drawState.save();
             while (true) {
-                waitUntil(clock.frameDue);
+                waitUntil(clock.frameStart);
                 drawFrame();
-                i64 next = (std::max)(clock.frameDue + clock.framePeriod, now());
-                if (next >= clock.stepDue || *game.fastForward != 0) {
-                    return;
+                if (*game.fastForward != 0) {
+                    return;     // the pass may not be over, so the game presents
                 }
                 game.endScene();
                 callApp(0x24);
                 callApp(0x28);  // Present
+                clock.presented = true;
+                endFrame(clock.frames++ == 0);
+                i64 next = expectFrame(false);
+                if (next >= clock.stepDue) {
+                    return;
+                }
                 callApp(0x38);  // window messages
                 if (field<u32>(game.app, 0x3c) != 0 || field<u32>(game.app, 0x40) != 0 ||
                     field<u32>(*game.renderer, 0x98) != 0 || field<u32>(*game.renderer, 0x9c) != 0) {
-                    // The main loop has to exit or to reset the device now. This frame has been presented already.
-                    clock.skipFrame = true;
-                    return;
+                    return;     // the main loop has to exit or to reset the device now
                 }
                 clock.frameDue = next;
                 field<u32>(game.app, 0x438) = 0;    // clear the render targets
@@ -320,7 +432,7 @@ namespace FixedStep
      * - `0x00821ba3`, in the limiter's waiting loop. The period is at `[esp+0x14]` in 1/60000 s, the application object
      *   at `[esp+0x44]`. At `0x00821be1` ESI becomes the time step.
      * - `FUN_0056bb40`, called from `0x00584eca` and `0x00584f8a` without arguments.
-     * - `0x00821d63`, Present in the main loop, skipped in a step that is not drawn.
+     * - `0x00821d63`, Present in the main loop, skipped in a step that is not drawn or has presented its frames already.
      * - `0x005cf72f`, where each update flips the two water targets. The one not drawn to is the picture of the frame
      *   before, so a step that is not drawn must not flip them.
      * - `0x00821a4a` limits the refresh rate to 150. Only drawing follows it now, so the limit is raised.
@@ -370,7 +482,7 @@ namespace FixedStep
 
             hook(limiter, beginStep);
             hook(present, [](SafetyHookContext& ctx) {
-                if (clock.skipFrame) {
+                if (clock.skipFrame || clock.presented) {
                     ctx.eip = game.presentEnd;
                 }
             });
