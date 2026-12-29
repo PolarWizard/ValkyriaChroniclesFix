@@ -2585,6 +2585,41 @@ void fixPictureBlur() {
 }
 
 /**
+ * @brief Keeps textures as sharp with DXVK as with NVIDIA's Direct3D 9 driver.
+ *
+ * @details
+ * A texture's mip LOD bias is a float of which the game keeps the upper 16 bits. `FUN_0081eab0` shifts them back,
+ * `FUN_0081e500` does not, so a negative bias such as -0.7 reaches Direct3D as 0xffffbf33, which is not a number.
+ * NVIDIA's driver then takes the largest mip level, DXVK a bias of 0. Textures get softer that way, and the striped
+ * curtain at the edge of a battlefield is gone, because only the largest level of its texture is visible.
+ *
+ * How was this found?
+ * `FUN_00826f20` stores the upper half (`0x008275ab`, `0x008275c2`). `FUN_00401130` sets the sampler state (`0x00401547`).
+ *
+ * Why it works:
+ * -15 takes the largest level of any texture up to 16384 pixels wide. Vulkan drivers do not have to accept less: NVIDIA's
+ * limit is 15. -0.7 would hide the curtain everywhere. A positive bias is not negative after the sign extension and stays
+ * as it is.
+ *
+ * @return void
+ */
+void fixTextureSharpness() {
+    // `movsx edi, cx; cmp edi, [eax*4 + samplerState]`, hooked at the cmp.
+    Utils::SignatureHook hook {
+        .tag = __func__,
+        .signature = "0F BF F9    3B 3C 85 ?? ?? ?? ??",
+        .offset = 3
+    };
+    Utils::injectHook(yml.masterEnable, module, hook,
+        [](SafetyHookContext& ctx) {
+            if (static_cast<i32>(ctx.edi) < 0) {
+                ctx.edi = std::bit_cast<u32>(-15.0f);
+            }
+        }
+    );
+}
+
+/**
  * @brief Draws a PlayStation button over a button picture of the game, if the picture belongs to a PlayStation pad.
  *
  * @param dds The game's picture: 128 bytes of DDS header, then BGRA pixels. May be null.
@@ -2922,6 +2957,7 @@ BOOL APIENTRY DllMain(
             fixFullscreenSprites();
             fixEffects2d();
             fixPictureBlur();
+            fixTextureSharpness();
             fixPlayStationPrompts();
             fixDeviceChangeFreeze();
             fixFocusSound();
