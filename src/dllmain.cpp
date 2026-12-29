@@ -959,7 +959,14 @@ void fixHudMarkers() {
  *
  * Why it works:
  * The hook sits after all of these values are stored and before the loop over the units. It replaces the center
- * with the virtual one, (640, 360), and scales `focal` to 720 lines, so the check computes what it does at 1280x720.
+ * with the virtual one, (640, 360), and scales `focal` to 720 lines.
+ *
+ * That needs positions with the same scale on both axes. `FUN_00610430` divides x by the HUD's x scale and y by its y
+ * scale, and with `hud: false` on an ultrawide screen the x scale is `W / 1280` instead of `H / 720`. Units then count
+ * as closer to the center sideways than they are, 2x at 32:9. The second hook, right after the unit's position is
+ * computed, scales x around the center by `xScale / yScale`. With equal scales it does nothing.
+ *
+ * Together they make the check compute what it does at 1280x720, with either HUD setting.
  *
  * @return void
  */
@@ -969,11 +976,29 @@ void fixEvasion() {
         .signature = "D8 7D EC    D9 E8    DE E1    D8 4D E8    D9 5D EC    E8 ?? ?? ?? ??    33 F6",
         .offset = 0x0D
     };
-    Utils::injectHook(yml.masterEnable && engine.displaySize != nullptr, module, hook,
+    Utils::SignatureHook positionHook {
+        .tag = "fixEvasion (position)",
+        .signature = "8D B5 60 FF FF FF    E8 ?? ?? ?? ??    D9 85 64 FF FF FF    D8 65 B4",
+        .offset = 0x0B
+    };
+    bool enable = yml.masterEnable && engine.displaySize != nullptr;
+    Utils::injectHook(enable, module, hook,
         [](SafetyHookContext& ctx) {
             *reinterpret_cast<f32*>(ctx.ebp - 0x40) = 640.0f;
             *reinterpret_cast<f32*>(ctx.ebp - 0x4C) = 360.0f;
             *reinterpret_cast<f32*>(ctx.ebp - 0x50) *= 720.0f / engine.displaySize[1];
+        }
+    );
+    Utils::injectHook(enable, module, positionHook,
+        [](SafetyHookContext& ctx) {
+            // EDI still holds the HyScreen the unit was projected with.
+            f32 xScale = *reinterpret_cast<f32*>(ctx.edi + 0x88);
+            f32 yScale = *reinterpret_cast<f32*>(ctx.edi + 0x8C);
+            if (xScale == yScale) {
+                return;
+            }
+            f32& x = *reinterpret_cast<f32*>(ctx.ebp - 0xA0);
+            x = 640.0f + (x - 640.0f) * xScale / yScale;
         }
     );
 }
