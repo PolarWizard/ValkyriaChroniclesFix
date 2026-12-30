@@ -60,6 +60,8 @@
 #include <algorithm>
 #include <array>
 #include <vector>
+#include <span>
+#include <utility>
 #include <bit>
 #include <cstring>
 #include <d3d9.h>
@@ -1508,6 +1510,89 @@ void fixTankMouse() {
     };
     Utils::injectPatch(yml.masterEnable, module, startPatch);
     Utils::injectPatch(yml.masterEnable, module, drivePatch);
+}
+
+/**
+ * @brief Adds the mouse to a held direction while aiming.
+ *
+ * @details
+ * With a direction held on the left stick or its keys, moving the mouse on the same axis stopped the aim or moved it twice
+ * as far.
+ *
+ * How was this found?
+ * `FUN_00507a00` (soldiers) and `FUN_0050a140` (tanks) turn the aim twice in an update: for a held direction, then for the
+ * mouse. Both times the functions that turn it (`FUN_00502b80` and `FUN_00502cc0`, `FUN_0050ab50` and `FUN_0050ad30`)
+ * multiply the angle by the stick and the mouse (`0x0198a38c` and `0x0198a390`) together.
+ *
+ * Why it works:
+ * The mouse is 0 while the held direction is handled, and the left stick (pad `+0xb4` and `+0x8c`) while the mouse is. The
+ * hooks are before the first part (`0x00507b53`, `0x0050a321`), between them (`0x00507eaf`, `0x0050a670`) and behind the
+ * second (`0x00507fce`, `0x0050a778`). The last one of soldiers is skipped if nothing turned, and then nothing is set to 0.
+ *
+ * @return void
+ */
+void fixAimWithBoth() {
+    static f32* mouse = nullptr;    // two values: side and height
+    static std::array<f32, 2> moved;
+    static std::array<f32, 2> stick;
+    static bool stickHidden = false;
+    constexpr auto hideMouse = [] {
+        moved = { mouse[0], mouse[1] };
+        mouse[0] = mouse[1] = 0.0f;
+    };
+    constexpr auto hideStick = [](uintptr_t pad) {
+        mouse[0] = moved[0];
+        mouse[1] = moved[1];
+        stickHidden = pad != 0 && (moved[0] != 0.0f || moved[1] != 0.0f);
+        if (stickHidden) {
+            stick[0] = std::exchange(*reinterpret_cast<f32*>(pad + 0xb4), 0.0f);
+            stick[1] = std::exchange(*reinterpret_cast<f32*>(pad + 0x8c), 0.0f);
+        }
+    };
+    constexpr auto showStick = [](uintptr_t pad) {
+        if (stickHidden) {
+            *reinterpret_cast<f32*>(pad + 0xb4) = stick[0];
+            *reinterpret_cast<f32*>(pad + 0x8c) = stick[1];
+            stickHidden = false;
+        }
+    };
+    Utils::SignatureHook soldierStart {
+        .tag = "fixAimWithBoth (soldier, start)",
+        .signature = "6A 04    6A 00    8B CE    C7 44 24 20 00 00 00 00    E8 ?? ?? ?? ??    DD 05"
+    };
+    Utils::SignatureHook soldierMouse {
+        .tag = "fixAimWithBoth (soldier, mouse)",
+        .signature = "BF 01 00 00 00    85 F6    0F 84 ?? ?? ?? ??    D9 05 ?? ?? ?? ??    D9 5C 24 40",
+        .offset = 0x05
+    };
+    Utils::SignatureHook soldierEnd {
+        .tag = "fixAimWithBoth (soldier, end)",
+        .signature = "8B C3    E8 ?? ?? ?? ??    B8 01 00 00 00    89 83 A8 01 00 00    89 83 9C 01 00 00"
+    };
+    Utils::SignatureHook tankStart {
+        .tag = "fixAimWithBoth (tank, start)",
+        .signature = "6A 04    57    8B 7C 24 1C    8B CF    89 5C 24 18    E8"
+    };
+    Utils::SignatureHook tankMouse {
+        .tag = "fixAimWithBoth (tank, mouse)",
+        .signature = "BB 01 00 00 00    85 FF    0F 84 ?? ?? ?? ??    D9 05 ?? ?? ?? ??    D9 5C 24 20",
+        .offset = 0x05
+    };
+    Utils::SignatureHook tankEnd {
+        .tag = "fixAimWithBoth (tank, end)",
+        .signature = "8B 7C 24 10    57    E8 ?? ?? ?? ??    85 FF    75 30"
+    };
+    if (yml.masterEnable) {
+        mouse = resolveOperand<f32>(soldierMouse.signature, 0x0F);
+    }
+    // From the end to the start, so that nothing is hidden for good if one of them is not found.
+    bool soldier = Utils::injectHook(mouse != nullptr, module, soldierEnd, [](SafetyHookContext& ctx) { showStick(ctx.esi); });
+    soldier = Utils::injectHook(soldier, module, soldierMouse, [](SafetyHookContext& ctx) { hideStick(ctx.esi); });
+    Utils::injectHook(soldier, module, soldierStart, [](SafetyHookContext& ctx) { hideMouse(); });
+    bool tank = Utils::injectHook(mouse != nullptr, module, tankEnd,
+        [](SafetyHookContext& ctx) { showStick(*reinterpret_cast<uintptr_t*>(ctx.esp + 0x14)); });
+    tank = Utils::injectHook(tank, module, tankMouse, [](SafetyHookContext& ctx) { hideStick(ctx.edi); });
+    Utils::injectHook(tank, module, tankStart, [](SafetyHookContext& ctx) { hideMouse(); });
 }
 
 /**
@@ -4174,6 +4259,7 @@ BOOL APIENTRY DllMain(
             fixLadders();
             fixMarmotaRamp();
             fixTankMouse();
+            fixAimWithBoth();
             fixEyeMarks();
             fixHudModels();
             fixRadar();
