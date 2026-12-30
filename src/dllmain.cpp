@@ -96,6 +96,7 @@ typedef struct yml_t {
     bool skipLogo;
     bool saveBackups;
     i32 enemyTurnSpeed;
+    i32 voiceVolume;
 } yml_t;
 
 // Globals
@@ -442,6 +443,8 @@ void readYml() {
         yml.saveBackups = config["saveBackups"].as<bool>(true);
 
         yml.enemyTurnSpeed = std::clamp(config["enemyTurnSpeed"].as<i32>(3), 1, 4);
+
+        yml.voiceVolume = std::clamp(config["voiceVolume"].as<i32>(100), 0, 100);
     }
     catch (const std::exception& e) {
         // A missing or malformed file must not take the game down at startup.
@@ -461,6 +464,7 @@ void readYml() {
     LOG("SkipLogo: {}", yml.skipLogo);
     LOG("SaveBackups: {}", yml.saveBackups);
     LOG("EnemyTurnSpeed: {}", yml.enemyTurnSpeed);
+    LOG("VoiceVolume: {}", yml.voiceVolume);
     LOG("-------------------------------------");
 }
 
@@ -3866,6 +3870,7 @@ BOOL APIENTRY DllMain(
             if (yml.masterEnable) {
                 addMenuWheel();
                 fixMovieVolume();
+                setVoiceVolume(yml.voiceVolume);
                 FixedStep::install(yml.enemyTurnSpeed, engine.pads, engine.activePad);
             }
         }

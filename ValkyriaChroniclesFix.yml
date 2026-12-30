@@ -30,3 +30,7 @@ saveBackups: true
 
 # Speed of enemy turns while you hold RB, E or the right mouse button, 1 to 4. 1 turns this off.
 enemyTurnSpeed: 3
+
+# Volume of the voices in talks and battles in percent, 0 to 100. 100 is the original volume.
+# Voices in movies follow the volume settings in the game's options instead.
+voiceVolume: 100

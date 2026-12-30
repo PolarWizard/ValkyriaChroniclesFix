@@ -202,3 +202,56 @@ void fixMovieVolume() {
         }
     );
 }
+
+/**
+ * @brief Makes the voices in talks and battles quieter than the rest (`voiceVolume`).
+ *
+ * @details
+ * How was this found?
+ * The table at `0x01a80e2c` has the four sound streams: 0 and 1 are music, 2 and 3 voices. No setting of the game affects
+ * voices. `FUN_007fc150` sets the volume of the stream at ECX. It takes a gain `g` from 0 to 1 and makes it
+ * `-96 * (1 - g)^2` dB, but 0 is silence. `FUN_007fc570` turns the volume of the stream at ESI back into a gain, which is at
+ * `[esp]` at its end, `0x007fc5d5`. The game fades from that value.
+ *
+ * Why it works:
+ * A voice gets the same number of dB quieter each time its gain is set, and the gain is what the game has set when it is
+ * read. A voice at 0 percent still plays, so the game can wait for its end. There is no more than 100 percent, because the
+ * game plays most voices less than 3 dB below the loudest volume.
+ *
+ * @return void
+ */
+void setVoiceVolume(i32 percent) {
+    static uintptr_t* streams = nullptr;
+    static f32 quieter = 0.0f;  ///< In 96 dB.
+    if (percent >= 100) {
+        return;
+    }
+    quieter = percent > 0 ? static_cast<f32>(std::log10(100.0 / percent) * 20.0 / 96.0) : 1.0f;
+    streams = findOperand<uintptr_t>("8B 04 BD ?? ?? ?? ??    85 C0    74 17    83 60 08 F7", 0x03);
+    constexpr auto changeGain = [](uintptr_t stream, f32& gain, f32 change) {
+        if ((stream == streams[2] || stream == streams[3]) && gain > 0.0f) {
+            const f32 below = 1.0f - (std::min)(gain, 1.0f);
+            gain = 1.0f - std::sqrt(std::clamp(below * below + change, 0.0f, 1.0f));
+        }
+    };
+    Utils::SignatureHook read {
+        .tag = __func__,
+        .signature = "83 C4 04    D9 1C 24    D9 04 24    59    C3",
+        .offset = 0x06
+    };
+    Utils::SignatureHook write {
+        .tag = __func__,
+        .signature = "83 EC 08    56    8B 71 18    85 F6    0F 84 8E 00 00 00",
+        .offset = 0
+    };
+    bool hooked = Utils::injectHook(streams != nullptr, module, read,
+        [](SafetyHookContext& ctx) {
+            changeGain(ctx.esi, field<f32>(ctx.esp, 0x00), -quieter);
+        }
+    );
+    Utils::injectHook(hooked, module, write,
+        [](SafetyHookContext& ctx) {
+            changeGain(ctx.ecx, field<f32>(ctx.esp, 0x04), quieter);
+        }
+    );
+}

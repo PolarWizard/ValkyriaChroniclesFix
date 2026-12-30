@@ -34,3 +34,4 @@
 
 void addMenuWheel();
 void fixMovieVolume();
+void setVoiceVolume(i32 percent);
