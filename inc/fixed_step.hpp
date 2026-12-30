@@ -62,6 +62,9 @@ namespace FixedStep
     /// Whether the camera jumped in the last step. Set by the camera channel's `capture`, which runs before those that use it.
     extern bool cameraCut;
 
+    /// Whether the enemy turn runs faster now, because the player holds the button for it.
+    extern bool fastForward;
+
     /// Reads the buttons between two steps, so that a step sees what was pressed and released again before it.
     void sampleInput();
 
@@ -106,6 +109,10 @@ namespace FixedStep
 
     /**
      * @brief Decouples the game logic from the frame rate, or changes nothing if any part of it is not found.
+     *
+     * @param enemyTurnSpeed How many times as fast enemy turns run while the player holds the button for it.
+     * @param pads The game's virtual pads, null if they were not found.
+     * @param activePad Which of them the player uses.
      */
-    void install();
+    void install(i32 enemyTurnSpeed, uintptr_t* pads, u32* activePad);
 }

@@ -27,3 +27,6 @@ skipLogo: false
 # Copies your saves to the folder savedata_backup in the game folder, at start and after every save.
 # Keeps the 60 newest copies. The newest copy of each save is never deleted.
 saveBackups: true
+
+# Speed of enemy turns while you hold RB, E or the right mouse button, 1 to 4. 1 turns this off.
+enemyTurnSpeed: 3

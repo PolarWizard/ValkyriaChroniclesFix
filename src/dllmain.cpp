@@ -94,6 +94,7 @@ typedef struct yml_t {
     bool dxvk;
     bool skipLogo;
     bool saveBackups;
+    i32 enemyTurnSpeed;
 } yml_t;
 
 // Globals
@@ -154,6 +155,8 @@ namespace {
         uintptr_t* movie = nullptr;         ///< VlSimpleMovie instance (`0x01a3ba78`).
         uintptr_t* talkCuts = nullptr;      ///< Talk cut camera manager (`0x01b83ffc`): envs rendered into talk cuts.
         IDirect3DDevice9** device = nullptr;    ///< The game's D3D9 device (`0x01b841d4`).
+        uintptr_t* pads = nullptr;          ///< The virtual pads (`0x0198a3b4`): held buttons at +0x48.
+        u32* activePad = nullptr;           ///< Which of them is in use (`0x0198a3c4`).
     } engine;
 
     /// FUN_007f7190: appends a sprite quad to a 2D command, `(cmd, vertices, 4, 4, 0)`.
@@ -436,6 +439,8 @@ void readYml() {
         yml.skipLogo = config["skipLogo"].as<bool>(false);
 
         yml.saveBackups = config["saveBackups"].as<bool>(true);
+
+        yml.enemyTurnSpeed = std::clamp(config["enemyTurnSpeed"].as<i32>(3), 1, 4);
     }
     catch (const std::exception& e) {
         // A missing or malformed file must not take the game down at startup.
@@ -454,6 +459,7 @@ void readYml() {
     LOG("DXVK: {}", yml.dxvk);
     LOG("SkipLogo: {}", yml.skipLogo);
     LOG("SaveBackups: {}", yml.saveBackups);
+    LOG("EnemyTurnSpeed: {}", yml.enemyTurnSpeed);
     LOG("-------------------------------------");
 }
 
@@ -1785,6 +1791,8 @@ bool hookAt(const std::string& tag, uintptr_t addr, Func&& callback) {
  * - **VlSimpleMovie** singleton, from the instruction that stores it.
  * - **The talk cut camera manager**, from `FUN_005d11b0`'s lookup of the envs it renders into cuts.
  * - **The D3D9 device**, from the final composite's own `device->Clear` (vtable `+0xac`).
+ * - **The virtual pads**, from the final composite's `mov edx, [index]; mov eax, [pads + edx * 4]`, which
+ *   `fixMovieBars` hooks later.
  * - **The save/load overlay's black quad helper** `FUN_00402f90`.
  * - **FUN_007f7190**, which appends a sprite quad to a 2D command, from the HySprite layer emitter's call.
  *
@@ -1848,6 +1856,12 @@ void resolveShared() {
         LOG("Did not find the D3D9 device");
     }
 
+    uintptr_t pads = scan("D9 1C 24    E8 ?? ?? ?? ??    8B 15 ?? ?? ?? ??    8B 04 95 ?? ?? ?? ??    33 F6    3B C7");
+    if (pads != 0) {
+        engine.activePad = reinterpret_cast<u32*>(operand(pads + 0x0A));
+        engine.pads = reinterpret_cast<uintptr_t*>(operand(pads + 0x11));
+    }
+
     uintptr_t layer = scan("52    0B D9    56    89 9C 24 A8 00 00 00    E8 ?? ?? ?? ??    8B 7C 24 30");
     uintptr_t emit = scan("8B 44 24 04    8B 40 04    83 EC 08    53    8B 5C 24 18    55    8B 6C 24 18    48    56    57    83 F8 0E");
     if (layer != 0 && emit != 0 && target(layer + 0x0B) == emit) {
@@ -1859,7 +1873,40 @@ void resolveShared() {
 }
 
 /**
- * @brief Draws black bars beside movies in the final composite.
+ * @brief Draws two arrows near the top right corner of the 16:9 box, while an enemy turn runs faster.
+ *
+ * @details
+ * Under the bar of the command points, where neither the map nor the view of a unit shows anything. The viewport is the
+ * whole back buffer here, see `fixMovieBars`. Clear sets no render state.
+ */
+void drawFastForwardSign(IDirect3DDevice9* device) {
+    D3DVIEWPORT9 view;
+    if (device == nullptr || FAILED(device->GetViewport(&view))) {
+        return;
+    }
+    LONG width = static_cast<LONG>(view.Width);
+    LONG height = static_cast<LONG>(view.Height);
+    LONG boxWidth = (std::min)(width, height * 16 / 9);
+    LONG boxHeight = (std::min)(height, width * 9 / 16);
+    LONG half = boxHeight / 72;     // of an arrow's height, which is also how wide it is
+    LONG edge = (std::max)(half / 6, 1L);
+    LONG x = (width + boxWidth) / 2 - half * 5;
+    LONG y = (height - boxHeight) / 2 + half * 11;
+    auto draw = [&](LONG border, D3DCOLOR color) {
+        std::vector<D3DRECT> rows;
+        for (LONG left : { x, x + half + edge * 3 }) {
+            for (LONG row = -half - border; row <= half + border; row++) {
+                rows.push_back({ left - border, y + row, left + half + border * 2 - std::abs(row) + 1, y + row + 1 });
+            }
+        }
+        device->Clear(static_cast<DWORD>(rows.size()), rows.data(), D3DCLEAR_TARGET, color, 1.0f, 0);
+    };
+    draw(edge, D3DCOLOR_ARGB(0xFF, 0, 0, 0));
+    draw(0, D3DCOLOR_ARGB(0xFF, 0xFF, 0xFF, 0xFF));
+}
+
+/**
+ * @brief Draws black bars beside movies in the final composite, and the sign of a faster enemy turn.
  *
  * @details
  * The final composites (`FUN_0056c2c0` and its copy `FUN_00584610`) clear the back buffer, draw the scene
@@ -1897,6 +1944,9 @@ void fixMovieBars() {
     };
     bool enable = yml.masterEnable && engine.movie != nullptr && engine.device != nullptr;
     auto bars = [](SafetyHookContext& ctx) {
+        if (FixedStep::fastForward) {
+            drawFastForwardSign(*engine.device);
+        }
         if (!screen.ultrawide) {
             return;
         }
@@ -3755,7 +3805,7 @@ BOOL APIENTRY DllMain(
             skipLogo();
             installSaveBackups();
             if (yml.masterEnable) {
-                FixedStep::install();
+                FixedStep::install(yml.enemyTurnSpeed, engine.pads, engine.activePad);
             }
         }
         catch (const std::exception& e) {

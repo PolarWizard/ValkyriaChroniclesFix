@@ -41,6 +41,7 @@
 namespace FixedStep
 {
     uintptr_t* canvasList = nullptr;
+    bool fastForward = false;
 
     namespace
     {
@@ -60,6 +61,10 @@ namespace FixedStep
             u32* arenaUsed = nullptr;               ///< `0x01a7f268`: bytes used of the draw arena.
             u32* frameCounter = nullptr;            ///< `0x01a7f28c`: its lowest bit picks one of two vertex buffers.
             u32* fastForward = nullptr;             ///< `0x01b83e9c`: up to 20 updates per pass, while loading.
+            uintptr_t* battle = nullptr;            ///< `0x01b83eb4`.
+            uintptr_t* battleSystem = nullptr;      ///< `0x01b834d4`: its state is at +0xec.
+            i32 (__cdecl* isEnemyPhase)() = nullptr;    ///< `FUN_005cb070`: the computer plays its turn. Needs a battle.
+            i32 (__cdecl* isInEvent)() = nullptr;   ///< `FUN_0043c970`: a scripted scene or talk runs.
             uintptr_t* fade = nullptr;              ///< `0x01a3ba74`: `VlSimpleFade`, the fade of the whole screen.
             std::array<f32*, 2> timeSteps{};        ///< `0x01a7c5ac` and `0x01a79cdc`.
             uintptr_t app = 0;                      ///< The main loop's application object.
@@ -90,6 +95,7 @@ namespace FixedStep
         /// All times are in ticks of the performance counter.
         struct Clock {
             i64 frequency = 0;
+            i32 speed = 1;          ///< How many times as fast the steps follow each other, see [`wantsFastForward`].
             i64 stepPeriod = 0;
             i64 framePeriod = 0;    ///< The shortest time between two frames, by the refresh rate of the settings.
             i64 stepDue = 0;        ///< When the next step is due. The last one was due a step period earlier.
@@ -107,6 +113,38 @@ namespace FixedStep
             Recent<5> frameTimes;   ///< The same for the other frames.
             Recent<16> stepTimes;   ///< How long the steps took until they could be drawn.
         } clock;
+
+        /// What [`install`] got for the faster enemy turns.
+        struct EnemyTurn {
+            i32 speed = 1;
+            uintptr_t* pads = nullptr;
+            u32* activePad = nullptr;
+        } enemyTurn;
+
+        /**
+         * @brief Whether the next step belongs to an enemy turn that the player wants to go faster.
+         *
+         * @details
+         * The button is R1 of the virtual pad (`0x800` in the held buttons at `+0x48`), so it follows the player's key
+         * settings. In the player's own turn the game only looks at new presses of it, so holding it for too long does
+         * nothing. In scripted talks the turn keeps its speed, because the voices do too. State 7 is the end of the battle
+         * (`SlgSystemStateEndBattle`): after a defeat it stays the enemy turn behind the Game Over menu.
+         */
+        bool wantsFastForward() {
+            if (enemyTurn.speed <= 1 || *game.fastForward != 0) {
+                return false;
+            }
+            uintptr_t battle = *game.battle;
+            uintptr_t stage = battle != 0 ? field<uintptr_t>(battle, 0x13b4) : 0;
+            if (stage == 0 || field<uintptr_t>(stage, 0x6f8) == 0 || game.isEnemyPhase() == 0 || game.isInEvent() != 0) {
+                return false;
+            }
+            if (*game.battleSystem == 0 || field<i32>(*game.battleSystem, 0xec) == 7) {
+                return false;
+            }
+            uintptr_t pad = enemyTurn.pads[*enemyTurn.activePad];
+            return pad != 0 && (field<u32>(pad, 0x48) & 0x800) != 0;
+        }
 
         i64 now() {
             LARGE_INTEGER counter;
@@ -282,10 +320,14 @@ namespace FixedStep
          * @details
          * The step a frame needs runs shortly before the frame starts, so that the frame is not late by the length of the
          * step. How long that is differs between scenes and PCs, so it is measured: only 2 of the last 16 steps took longer.
+         * A faster enemy turn has shorter times between its steps. The time step stays 2, so each does what it always does.
          */
         void beginStep(SafetyHookContext& ctx) {
             i64 time = now();
             game.app = field<uintptr_t>(ctx.esp, 0x44);
+            fastForward = wantsFastForward();
+            clock.speed = fastForward ? enemyTurn.speed : 1;
+            clock.stepPeriod = clock.frequency / (stepsPerSecond * clock.speed);
             u32 frameTime = field<u32>(ctx.esp, 0x14);      // in 1/1000 of 1/60 s, like the time step
             u32 passTime = (std::min)(fullStep, (std::max)(frameTime, clock.shortestStep));
             clock.framePeriod = frameTime * clock.frequency / 60000;
@@ -314,7 +356,7 @@ namespace FixedStep
             if (loading || clock.frameDue - clock.stepDue >= maxSteps * clock.stepPeriod) {
                 clock.stepDue = clock.frameDue;
             }
-            clock.stepDue += passTime * clock.frequency / 60000;
+            clock.stepDue += passTime * clock.frequency / (60000 * clock.speed);
             clock.skipFrame = clock.stepDue <= clock.frameDue;
             if (!clock.skipFrame) {
                 if (passTime == fullStep) {
@@ -333,7 +375,7 @@ namespace FixedStep
         /// Draws the lists once, as they are at `clock.frameDue`.
         void drawFrame() {
             f32 step = *game.timeSteps[0];  // of the running step, which can be a shorter one
-            f32 ticks = static_cast<f32>(clock.frequency) / 60.0f;
+            f32 ticks = static_cast<f32>(clock.frequency) / (60.0f * static_cast<f32>(clock.speed));
             f32 sinceLast = static_cast<f32>(clock.frameDue - clock.lastFrame) / ticks;
             f32 timeLeft = static_cast<f32>(clock.stepDue - margin() - clock.frameDue) / ticks;
             f32 alpha = std::clamp(1.0f - timeLeft / step, 0.0f, 1.0f);
@@ -453,7 +495,7 @@ namespace FixedStep
      * nothing waits. Before and after, some steps on a black screen only count up to the next stage. They are shorter, see
      * [`shortestStep`]. The fade is found in the update of `VlSimpleMovie` (`0x00607599`): its colour is at `+0x94`.
      */
-    void install() {
+    void install(i32 enemyTurnSpeed, uintptr_t* pads, u32* activePad) {
         auto operand = []<typename T>(T*& pointer, uintptr_t address) { pointer = *reinterpret_cast<T**>(address); };
         try {
             uintptr_t limiter = find("3B 44 24 18    73 21    8B 54 24 14    2B D0    6B D2 7D");
@@ -482,10 +524,25 @@ namespace FixedStep
             operand(game.frameMemory, find("A1 ?? ?? ?? ??    8B 48 08    2B 48 0C    89 48 28    3B 48 2C") + 0x01);
             operand(game.frameCounter, find("FF 05 ?? ?? ?? ??    E8 ?? ?? ?? ??    33 C0    39 05 ?? ?? ?? ??    74 05") + 0x02);
 
+            try {
+                uintptr_t phase = find("A1 ?? ?? ?? ??    85 C0    75 01    C3    8B 80 88 00 00 00    83 F8 FF    75 0D");
+                game.isEnemyPhase = reinterpret_cast<i32(__cdecl*)()>(phase);
+                operand(game.battle, phase + 0x24);
+                game.isInEvent = reinterpret_cast<i32(__cdecl*)()>(
+                    find("A1 ?? ?? ?? ??    85 C0    74 07    8B 80 8C 00 00 00    C3    33 C0    C3"));
+                operand(game.battleSystem, find("A1 ?? ?? ?? ??    D9 EE    53    56    33 D2    83 B8 EC 00 00 00 07") + 0x01);
+                if (pads == nullptr) {
+                    throw std::runtime_error("did not find the pads");
+                }
+                enemyTurn = { enemyTurnSpeed, pads, activePad };
+            }
+            catch (const std::exception& e) {
+                spdlog::error("fixedStep : {}; enemy turns cannot run faster", e.what());
+            }
+
             LARGE_INTEGER frequency;
             QueryPerformanceFrequency(&frequency);
             clock.frequency = frequency.QuadPart;
-            clock.stepPeriod = clock.frequency / stepsPerSecond;
 
             hook(limiter, beginStep);
             hook(present, [](SafetyHookContext& ctx) {
