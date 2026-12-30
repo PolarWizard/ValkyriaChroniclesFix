@@ -1324,6 +1324,40 @@ void fixMarmotaRamp() {
 }
 
 /**
+ * @brief Keeps the mouse from steering and driving the player's tank.
+ *
+ * @details
+ * The tank adds the raw mouse movement to the direction of the stick or the keys. Turning the camera while driving pulls
+ * the tank to one side of the map, always the same one, and makes it faster. The mouse alone drives it as well, and that
+ * costs action points.
+ *
+ * How was this found?
+ * `FUN_00570ac0` stores the mouse movement of an update at `0x0198a38c` and `0x0198a390`. Besides the cameras, the map
+ * cursor and the aim, only the tank reads it: at the start of a move (`FUN_004cf500`) and in every update of one
+ * (`FUN_004d0540`). By then the stick is already turned into a direction in the world, the mouse is not. The same
+ * functions for soldiers do not read it.
+ *
+ * Why it works:
+ * `fldz` replaces the four loads, so the mouse adds nothing. The cameras and the aim read it themselves.
+ *
+ * @return void
+ */
+void fixTankMouse() {
+    Utils::SignaturePatch startPatch {
+        .tag = "fixTankMouse (start)",
+        .signature = "D9 05 ?? ?? ?? ??    D9 5D D0    D9 05 ?? ?? ?? ??    D9 5D D4    D9 07",
+        .patch = "D9 EE 90 90 90 90    D9 5D D0    D9 EE 90 90 90 90"
+    };
+    Utils::SignaturePatch drivePatch {
+        .tag = "fixTankMouse (drive)",
+        .signature = "D9 05 ?? ?? ?? ??    D9 5C 24 64    D9 05 ?? ?? ?? ??    D9 5C 24 68    D9 44 24 24    D8 44 24 64",
+        .patch = "D9 EE 90 90 90 90    D9 5C 24 64    D9 EE 90 90 90 90"
+    };
+    Utils::injectPatch(yml.masterEnable, module, startPatch);
+    Utils::injectPatch(yml.masterEnable, module, drivePatch);
+}
+
+/**
  * @brief Keeps the command mode eye marks where a 16:9 screen puts them.
  *
  * @details
@@ -3209,6 +3243,7 @@ BOOL APIENTRY DllMain(
             fixShotSpread();
             fixLadders();
             fixMarmotaRamp();
+            fixTankMouse();
             fixEyeMarks();
             fixHudModels();
             fixRadar();

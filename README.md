@@ -25,6 +25,8 @@ Adds support for ultrawide resolutions and additional features.
 - Soldiers no longer fall through the ground at the end of some ladders
 - Soldiers get up the fallen plate on Marmota's End at every frame rate
   - Without the mod they stop halfway, as if at an invisible wall. The higher the frame rate, the harder it is to get past
+- Moving the mouse no longer steers or drives your tank
+  - Without the mod it pulls a driving tank to one side, and moves a standing one, which uses up action points
 - The command map cursor selects units as easily at high resolutions as at 1280x720
 - No long freeze when the book opens, or when a dialogue or a potential's cut-in starts
   - Only in a window or borderless
