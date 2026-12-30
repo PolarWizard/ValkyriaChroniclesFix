@@ -3000,6 +3000,41 @@ void fixPictureBlur() {
 }
 
 /**
+ * @brief Draws the pencil strokes in shadows as steep on ultrawide screens as at 16:9.
+ *
+ * @details
+ * Shadows are hatched with a picture of pencil strokes. The game repeats it as often across the screen as down, whatever
+ * the shape of the screen. At 32:9 it is therefore twice as wide as at 16:9 but no taller, and the strokes lie flatter.
+ *
+ * How was this found?
+ * The shader `VL_ShadowAdd` places the strokes with `cTexPrj1` to `cTexPrj4`. `FUN_006282a0` makes that matrix. Its scale at
+ * `0x006286dc` is the size of the view divided by the size of the screen, times one number for both directions that the
+ * scene sets (7 on the map, 5.5 with a unit). The scale of the paper after it goes by pixels and is right.
+ *
+ * Why it works:
+ * The hook sits where the scale is complete, at `[esp+0x14]` and `[esp+0x18]`, and repeats the picture more often across
+ * the screen. It is then as wide as on a 16:9 screen of the same height. The movement with the camera is applied before
+ * the scale, so the strokes still move by as many pixels as before.
+ *
+ * @return void
+ */
+void fixPencilStrokes() {
+    // The end of the scale, the call that applies it, and `fld [esp+0x68]`. The paper's scale differs only in the last one.
+    Utils::SignatureHook hook {
+        .tag = __func__,
+        .signature = "D9 5C 24 18    D9 E8    D9 54 24 1C    D9 5C 24 20    E8 ?? ?? ?? ??    D9 44 24 68",
+        .offset = 4
+    };
+    Utils::injectHook(yml.masterEnable, module, hook,
+        [](SafetyHookContext& ctx) {
+            if (screen.ultrawide) {
+                *reinterpret_cast<f32*>(ctx.esp + 0x14) *= screen.width / screen.width169;
+            }
+        }
+    );
+}
+
+/**
  * @brief Keeps textures as sharp with DXVK and Microsoft's D3D9On12 as with NVIDIA's Direct3D 9 driver.
  *
  * @details
@@ -3554,6 +3589,7 @@ BOOL APIENTRY DllMain(
             fixSmallAim();
             fixPlayTime();
             fixPictureBlur();
+            fixPencilStrokes();
             fixTextureSharpness();
             fixPlayStationPrompts();
             fixDeviceChangeFreeze();
