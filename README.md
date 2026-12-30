@@ -59,6 +59,7 @@ Adds support for ultrawide resolutions and additional features.
 - Moving or clicking the mouse shows the keys again after you used a controller
 - Pedals, throttles and similar devices you do not touch no longer act as a stick that is held
 - Diagonals on the d-pad work on controllers that are not Xbox ones
+- F10 and Alt+Space no longer stop the game until you press another key
 - Movies follow the volume settings: the higher one of music and effects counts
 - The sound moves along when you switch the output device in Windows or plug in headphones
   - Needs Windows 10 or later, stereo output, and the default output device in the game's launcher

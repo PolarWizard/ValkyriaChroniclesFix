@@ -3766,6 +3766,37 @@ void fixFocusSound() {
 }
 
 /**
+ * @brief Keeps F10 and Alt+Space from stopping the game.
+ *
+ * @details
+ * Windows opens the menu of a window with these keys. The game's window shows none, but Windows waited in it until another
+ * key was pressed, and the game stood still.
+ *
+ * How was this found?
+ * The window procedure (`FUN_005cd380`) drops only Enter and Alt of the keys that come as `WM_SYSKEYDOWN`. The others get to
+ * `DefWindowProc`, which sends `WM_SYSCOMMAND` with `SC_KEYMENU` for these two.
+ *
+ * Why it works:
+ * At `0x005cd3da` EAX is the message and ESI its `wParam`. The game answers message 0x233 with 0 and does nothing else, so
+ * this one counts as that. Alt+F4 and Alt+Enter are other messages.
+ *
+ * @return void
+ */
+void fixMenuKeys() {
+    Utils::SignatureHook hook {
+        .tag = __func__,
+        .signature = "3D 33 02 00 00    75 11    33 C0    5E    5D    C2 10 00    83 FE 0D"
+    };
+    Utils::injectHook(yml.masterEnable, module, hook,
+        [](SafetyHookContext& ctx) {
+            if (ctx.eax == WM_SYSCOMMAND && (ctx.esi & 0xFFF0) == SC_KEYMENU) {
+                ctx.eax = 0x233;
+            }
+        }
+    );
+}
+
+/**
  * @brief Keeps effect sounds from staying silent after a cut-in that ends early.
  *
  * @details
@@ -4070,6 +4101,7 @@ BOOL APIENTRY DllMain(
             fixPlayStationButtons();
             fixDeviceChangeFreeze();
             fixFocusSound();
+            fixMenuKeys();
             fixCutInSound();
             skipLogo();
             installSaveBackups();
