@@ -55,6 +55,7 @@ Adds support for ultrawide resolutions and additional features.
 - The mouse wheel moves through menus and lists
 - Controller buttons show when you use a controller with Steam Input on
   - Without the mod the keys can stay on screen
+- Xbox controllers over Bluetooth without Steam Input no longer press two buttons at once
 - Moving or clicking the mouse shows the keys again after you used a controller
 - Pedals, throttles and similar devices you do not touch no longer act as a stick that is held
 - Movies follow the volume settings: the higher one of music and effects counts

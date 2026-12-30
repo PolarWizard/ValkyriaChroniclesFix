@@ -3577,7 +3577,8 @@ std::string listInputDevices() {
  * - Every controller DirectInput can find is in Windows' list of input devices, which takes about 0.2 ms to read. The
  *   first hook keeps the list from before each search. The second hides a message from the game's test (`eax` is its
  *   `wParam`) if the list is still the same, so a new controller, mouse or keyboard is still found as before.
- * - The paths in that list have the same ids as WMI's answer, so the third hook looks there instead.
+ * - The paths in that list have the same ids as WMI's answer, so the third hook looks there instead. It also knows the form
+ *   of Bluetooth controllers, `VID&0002045E_PID&02FD`. The game does not, and read Xbox ones twice, with A as X.
  * - With Steam Input on, DirectInput finds Steam's own controller (28DE:11FF), which neither list has. The game then read
  *   the controller twice and showed the keys, as it has no pictures for that one. The third hook counts it as XInput.
  * - `FUN_00822070` returns 0 if it cannot read a controller, but its caller only skips negative results. The empty state
@@ -3649,8 +3650,9 @@ void fixDeviceChangeFreeze() {
             return isXInputHook.ccall<i32>(product);
         }
         std::string id = std::format("VID_{:04X}&PID_{:04X}", *product & 0xFFFF, *product >> 16);
+        std::string bluetoothId = std::format("{:04X}_PID&{:04X}", *product & 0xFFFF, *product >> 16);
         for (const char* path = devices.c_str(); *path != '\0'; path += strlen(path) + 1) {
-            if (strstr(path, id.c_str()) != nullptr && strstr(path, "IG_") != nullptr) {
+            if ((strstr(path, id.c_str()) != nullptr || strstr(path, bluetoothId.c_str()) != nullptr) && strstr(path, "IG_") != nullptr) {
                 return 1;
             }
         }
