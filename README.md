@@ -14,6 +14,8 @@ Adds support for ultrawide resolutions and additional features.
   - Without the mod, many timers run faster above 30 FPS, and below 30 FPS the whole game slows down
   - Buttons react a little later than at 60 FPS without the mod. Turning and aiming do not
 - Sharper picture: removes a slight blur the game puts over everything, text included
+- Textures are as sharp on Intel Arc and newer Intel graphics, and with DXVK, as on NVIDIA cards
+  - Without the mod they are softer there, and the striped curtain at the edge of the battlefield is missing
 - No bright line at the bottom edge of the Objectives screen
 - Units evade shots at every resolution, not only at 1280x720
 - Units that evade have as much time to get out of the way at every frame rate as at 30 FPS
@@ -54,7 +56,7 @@ Download and follow instructions in [latest release](https://github.com/PolarWiz
 ### DXVK (optional)
 DXVK runs the game on Vulkan instead of on Direct3D 9. It comes with the mod and is off by default.
 - To turn it on, set `dxvk: true` in `scripts/ValkyriaChroniclesFix.yml`
-- It needs a graphics card with Vulkan 1.3 and a recent driver
+- It needs a graphics card and driver with Vulkan 1.4. Some older cards with Vulkan 1.3 work too
 - If it cannot run, the game starts without it, and `scripts/ValkyriaChroniclesFix.log` says why
 - If the game crashes or hangs with DXVK, set `dxvk: false`
 - A damaged `scripts/dxvk/d3d9.dll` can also cause that. Installing the mod again replaces it
@@ -62,6 +64,7 @@ DXVK runs the game on Vulkan instead of on Direct3D 9. It comes with the mod and
 - Do not replace it with an older version, some of them freeze RTX 50 cards
 - Antivirus programs sometimes report this file by mistake. Without it the game runs on Direct3D 9
 - If you already have DXVK's `d3d9.dll` next to `Valkyria.exe`, it keeps working. Leave `dxvk: false` then
+- With `dxvk: true`, another `d3d9.dll` next to `Valkyria.exe`, for example ReShade, is not used
 
 ## Configuration
 - Adjust settings in `Valkyria Chronicles/scripts/ValkyriaChroniclesFix.yml`
