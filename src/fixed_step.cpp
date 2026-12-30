@@ -28,6 +28,7 @@
  */
 
 #include <windows.h>
+#include <d3d9.h>
 #include <algorithm>
 #include <array>
 #include <cstdlib>
@@ -58,6 +59,7 @@ namespace FixedStep
         struct Game {
             BOOL (WINAPI** queryCounter)(LARGE_INTEGER*) = nullptr; ///< Import slot of QueryPerformanceCounter.
             void (__cdecl* endScene)() = nullptr;   ///< `FUN_00815bd0`: ends the scene, keeps the draw lists.
+            IDirect3DDevice9** device = nullptr;    ///< `0x01b841d4`.
             uintptr_t* renderer = nullptr;          ///< `0x01b843c0`.
             uintptr_t* frameMemory = nullptr;       ///< `0x01b84444`: vertices and matrices of one frame.
             u32* arenaUsed = nullptr;               ///< `0x01a7f268`: bytes used of the draw arena.
@@ -256,6 +258,35 @@ namespace FixedStep
             }
         } drawState;
 
+        IDirect3DQuery9* mark = nullptr;    ///< The end of the last frame on the graphics card.
+
+        /// Runs before the game resets or frees the device: a reset fails and Direct3D crashes while `mark` exists.
+        void releaseMark(SafetyHookContext&) {
+            if (mark != nullptr) {
+                std::exchange(mark, nullptr)->Release();
+            }
+        }
+
+        /**
+         * @brief Waits until the graphics card has finished the frame before the one that has just been presented.
+         *
+         * @details
+         * Without this, up to six frames wait for a busy graphics card, so each is shown much later than it was meant for.
+         * With one waiting, the card still never runs out of work.
+         */
+        void waitForGraphicsCard() {
+            IDirect3DQuery9* before = std::exchange(mark, nullptr);
+            if (SUCCEEDED((*game.device)->CreateQuery(D3DQUERYTYPE_EVENT, &mark))) {
+                mark->Issue(D3DISSUE_END);
+            }
+            if (before != nullptr) {
+                while (before->GetData(nullptr, 0, D3DGETDATA_FLUSH) == S_FALSE) {
+                    YieldProcessor();
+                }
+                before->Release();
+            }
+        }
+
         /**
          * @brief Measures the frame that has just been presented. The next one can start now, but not before the time the
          * option `cap` allows.
@@ -450,6 +481,7 @@ namespace FixedStep
                 callApp(0x24);
                 callApp(0x28);  // Present
                 clock.presented = true;
+                waitForGraphicsCard();
                 endFrame(clock.frames++ == 0);
                 i64 next = expectFrame(false);
                 if (next >= clock.stepDue) {
@@ -505,6 +537,8 @@ namespace FixedStep
      *   at `[esp+0x44]`. At `0x00821be1` ESI becomes the time step.
      * - `FUN_0056bb40`, called from `0x00584eca` and `0x00584f8a` without arguments.
      * - `0x00821d63`, Present in the main loop, skipped in a step that is not drawn or has presented its frames already.
+     * - `0x00821d9b`, where the main loop begins to reset the device, and `FUN_00825720`, which frees it. Both need the
+     *   mark of [`waitForGraphicsCard`] to be gone.
      * - `0x005cf72f`, where each update flips the two water targets. The one not drawn to is the picture of the frame
      *   before, so a step that is not drawn must not flip them.
      * - `0x00821a4a` limits the refresh rate to 150. Only the steps on a black screen follow it now, so the limit is raised.
@@ -552,6 +586,9 @@ namespace FixedStep
             operand(game.timeSteps[0], timeStep + 0x02);
             operand(game.timeSteps[1], timeStep + 0x08);
             operand(game.queryCounter, find("8D 44 24 1C    50    FF 15 ?? ?? ?? ??    80 3D") + 0x07);
+            uintptr_t reset = find("A1 ?? ?? ?? ??    8B 10    50    8B 42 0C    FF D0    3B C5    74 07");
+            uintptr_t freeDevice = find("55    33 ED    39 2D ?? ?? ?? ??    0F 84 B8 02 00 00    53    56    57");
+            operand(game.device, reset + 0x01);
             operand(game.renderer, find("8B 35 ?? ?? ?? ??    39 AE 98 00 00 00    0F 85") + 0x02);
             operand(game.fastForward, find("55    8B EC    83 E4 F8    51    A1 ?? ?? ?? ??    53    56    57    8B F9    BB 14 00 00 00") + 0x08);
             operand(game.fade, find("8B 87 B4 02 00 00    83 E8 00    8B 0D ?? ?? ?? ??    56    8B 35") + 0x0b);
@@ -590,6 +627,8 @@ namespace FixedStep
                     ctx.eip = game.flipEnd;
                 }
             });
+            hook(reset, releaseMark);
+            hook(freeDevice, releaseMark);
             renderHook = safetyhook::create_inline(render, FixedStep::render, safetyhook::InlineHook::StartDisabled);
             for (const Channel* channel : channels) {
                 channel->install();
