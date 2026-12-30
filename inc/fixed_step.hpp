@@ -64,6 +64,8 @@ namespace FixedStep
 
     /// Whether the enemy turn runs faster now, because the player holds the button for it.
     extern bool fastForward;
+    /// Whether the areas of the option `showEnemyRanges` are drawn. Set before [`install`].
+    inline bool blendEnemyRanges = false;
 
     /// Reads the buttons between two steps, so that a step sees what was pressed and released again before it.
     void sampleInput();

@@ -458,6 +458,7 @@ void readYml() {
 
         yml.battle.enemyLevelBonus = std::clamp(config["enemyLevelBonus"].as<i32>(0), 0, 25);
         yml.battle.rankExtraTurns = std::clamp(config["rankExtraTurns"].as<i32>(0), 0, 10);
+        yml.battle.showEnemyRanges = config["showEnemyRanges"].as<bool>(false);
     }
     catch (const std::exception& e) {
         // A missing or malformed file must not take the game down at startup.
@@ -481,6 +482,7 @@ void readYml() {
     LOG("HideHudKey: {}", yml.hideHudKey != 0 ? std::format("F{}", yml.hideHudKey) : "none");
     LOG("EnemyLevelBonus: {}", yml.battle.enemyLevelBonus);
     LOG("RankExtraTurns: {}", yml.battle.rankExtraTurns);
+    LOG("ShowEnemyRanges: {}", yml.battle.showEnemyRanges);
     LOG("-------------------------------------");
 }
 
@@ -3888,6 +3890,7 @@ BOOL APIENTRY DllMain(
                 fixMovieVolume();
                 setVoiceVolume(yml.voiceVolume);
                 BattleOptions::install(module, yml.battle);
+                FixedStep::blendEnemyRanges = yml.battle.showEnemyRanges;
                 FixedStep::install(yml.enemyTurnSpeed, engine.pads, engine.activePad, yml.hideHudKey);
             }
         }

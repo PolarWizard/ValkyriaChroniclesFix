@@ -111,10 +111,109 @@ namespace
         Utils::injectHook(options.rankExtraTurns > 0, module, hook, extend);
         Utils::injectHook(options.rankExtraTurns > 0, module, hookBoth, extend);
     }
+
+    /**
+     * @brief The weapon that a unit fires at soldiers who move, or 0. The same choice as in the game's `FUN_005fbdc0`.
+     */
+    uintptr_t reactionWeapon(uintptr_t unit) {
+        for (uintptr_t slot = 0; slot < 5; slot++) {
+            uintptr_t weapon = field<uintptr_t>(unit, 0x90 + slot * 4);
+            if (weapon != 0 && field<u32>(field<uintptr_t>(weapon, 0x08), 0x6c) != 0) {
+                return weapon;
+            }
+        }
+        return 0;
+    }
+
+    /**
+     * @brief Shows on the command map where the enemies you can see fire at soldiers who move (`showEnemyRanges`).
+     *
+     * @details
+     * How was this found?
+     * The game has a function for this that never runs, `FUN_004eaa80`, for its debug switch "Draw Interception Area". For
+     * each enemy it has `FUN_004eac70` draw a red area as wide as its view and as far as its weapon reaches, up to the first
+     * obstacle. It belongs to `SlgSystemStateSelectUnit`, the state of the command map, but its slot in the class's table is
+     * one that no part of the game calls. `FUN_00488840` decides in battle whether a unit fires at one that moves.
+     *
+     * Why it works:
+     * - Slot 9 of the table (`0x008e46d8`) is called to draw the object (`FUN_008172b0`) and empty here. The function goes
+     *   there. It takes no arguments and only draws while the map is open.
+     * - Bit 15 of the object's flags (`+0x20`) turns drawing off. The constructor (`FUN_004ea4d0`) clears another bit there,
+     *   the patch makes it clear this one too.
+     * - The function leaves out units that the 3D view does not show, which are all of them on the map. The hook `seen`
+     *   replaces the result of that test by the unit's own flags: 0x20000000 is set while the other side sees the unit
+     *   (`FUN_0047bac0`, cleared in `FUN_0047be60`), 0x20 and 0x40000 are for units in hiding. It also leaves out units
+     *   that never fire at one that moves, and those without a first weapon (`+0x90`) or without a model of their own
+     *   (`[+0x278]`), on which the function would crash. Two guns of the big tank in chapter 16 have no such model.
+     * - The function takes the reach of the first weapon. That is the cannon of a tank, which fires at soldiers with its
+     *   machine gun. The hook `reach` puts in the right one (`[esp+0x4c]`), with the size of both units as in battle.
+     * - The function draws steps of 6.1 degrees, but one or two too few at one edge. The hook `width` rounds up (EAX).
+     *
+     * @return void
+     */
+    void drawEnemyRanges(Utils::ModuleInfo& module) {
+        if (!options.showEnemyRanges) {
+            return;
+        }
+        Utils::SignatureHook seen {
+            .tag = __func__,
+            .signature = "FF D2    85 C0    74 4F    8B 86 94 02 00 00    8B 48 04    F6 41 44 46",
+            .offset = 0x02
+        };
+        Utils::SignatureHook reach {
+            .tag = __func__,
+            .signature = "D9 5C 24 4C    74 13    8B 13    8B 42 50    8B CB    FF D0    C7 83 64 01 00 00",
+            .offset = 0x04
+        };
+        Utils::SignatureHook width {
+            .tag = __func__,
+            .signature = "89 54 24 48    3B C7    0F 8E ?? ?? ?? ??    D9 84 24 88 00 00 00",
+            .offset = 0
+        };
+        // `and dword [esi+0x20], 0xf7ffffff; mov [esi], table`
+        std::string constructor = "81 66 20 FF FF FF F7    C7 06 ?? ?? ?? ??    C7 46 60 ?? ?? ?? ??    C7 86 80 00 00 00 ?? ?? ?? ??    C7 46 04 53 53 53 55";
+        // `FUN_004eaa60`, which ends with a jump to `FUN_004eaa80`.
+        std::string draw = "A1 ?? ?? ?? ??    85 C0    74 14    8B 88 6C 02 00 00    E8 ?? ?? ?? ??    85 C0    74 05    E9";
+        uintptr_t flags = Utils::patternScan(module.address, constructor);
+        uintptr_t function = Utils::patternScan(module.address, draw);
+        if (flags == 0 || function == 0) {
+            LOG("Did not find the class of the command map");
+            return;
+        }
+        bool hooked = Utils::injectHook(true, module, seen,
+            [](SafetyHookContext& ctx) {
+                uintptr_t unit = field<uintptr_t>(ctx.esi, 0x294);
+                u32 state = field<u32>(field<uintptr_t>(unit, 0x04), 0x44);
+                uintptr_t models = field<uintptr_t>(ctx.esi, 0x278);
+                ctx.eax = (state & 0x20040020) == 0x20000000 && field<uintptr_t>(unit, 0x90) != 0 && reactionWeapon(unit) != 0 &&
+                    models != 0 && field<uintptr_t>(models, 0) != 0;
+            }
+        ) && Utils::injectHook(true, module, reach,
+            [](SafetyHookContext& ctx) {
+                constexpr f32 soldierRadius = 4.0f;
+                uintptr_t weapon = reactionWeapon(field<uintptr_t>(ctx.ebx, 0x294));
+                field<f32>(ctx.esp, 0x4c) = field<f32>(field<uintptr_t>(weapon, 0x08), 0xbc) + field<f32>(ctx.ebx, 0x2ec) + soldierRadius;
+            }
+        ) && Utils::injectHook(true, module, width,
+            [](SafetyHookContext& ctx) {
+                // EDX is what is left of the angle. The function draws one step less than EAX says.
+                ctx.eax += ctx.edx != 0 ? 2 : 1;
+            }
+        );
+        if (!hooked) {
+            return;
+        }
+        function += 0x20;
+        std::string bit = "7F";
+        std::string address = Utils::bytesToString({ reinterpret_cast<u8*>(&function), sizeof(function) });
+        Utils::patch(flags + 0x04, bit);
+        Utils::patch(field<uintptr_t>(flags, 0x09) + 0x24, address);
+    }
 }
 
 void BattleOptions::install(Utils::ModuleInfo& module, const Options& chosen) {
     options = chosen;
     raiseEnemyLevels(module);
     allowMoreTurns(module);
+    drawEnemyRanges(module);
 }

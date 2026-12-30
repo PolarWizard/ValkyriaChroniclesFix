@@ -50,3 +50,7 @@ enemyLevelBonus: 0
 # The turn that ends the battle stays the same. A better rank gives more money and experience,
 # and achievements for A ranks become easier.
 rankExtraTurns: 0
+
+# Shows on the command map where enemies fire at soldiers who move. Only enemies you can see, and only up to the first obstacle.
+# Enemies that only fire in their own turn, such as snipers and lancers, have no area. For tanks it is the machine gun.
+showEnemyRanges: false

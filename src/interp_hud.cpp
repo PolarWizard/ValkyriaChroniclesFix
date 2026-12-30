@@ -255,6 +255,9 @@ namespace FixedStep
          * The fade of the whole screen is a rectangle that `FUN_00616df0` adds to the list. The hook is at `0x00616f2a`,
          * behind the call that does it, with the canvas in ESI.
          *
+         * With `showEnemyRanges`, `FUN_004eaa80` draws the areas of all enemies as one such entry. The hook is at `0x004eab2d`,
+         * behind the call that adds it. The areas stand still in the world, so all their moves are those of the camera.
+         *
          * `FUN_0058d1b0` projects unit markers and small HP bars (EBX). The hook at `0x0058d22f` is at its end: the place in
          * the world is at `+0xc0`, the result at `+0x80`, the sprite at `+0x9c`. Behind the camera the result is (0, 0).
          *
@@ -305,6 +308,13 @@ namespace FixedStep
                     add(ctx.ebx, { .item = lastItem(), .kind = Kind::lines, .place = field<Place>(ctx.ebx, 0x90) });
                 }
             });
+            if (blendEnemyRanges) {
+                hook(find("83 C4 04    6A 04    E8 ?? ?? ?? ??    8B 35 ?? ?? ?? ??    33 FF"), [](SafetyHookContext& ctx) {
+                    if (ctx.eax != 0) {
+                        add(reinterpret_cast<uintptr_t>(currentCanvas), { .item = lastItem(), .kind = Kind::lines, .place = Place{} });
+                    }
+                });
+            }
             hook(fade, [](SafetyHookContext& ctx) {
                 if (ctx.eax != 0) {
                     add(ctx.esi, { .item = lastItem(), .kind = Kind::fade });

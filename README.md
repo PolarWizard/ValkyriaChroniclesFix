@@ -63,6 +63,7 @@ Adds support for ultrawide resolutions and additional features.
 - Optional changes to battles, all off by default
   - Enemies with higher levels
   - More turns to earn each rank
+  - Areas on the command map where the enemies you can see fire at soldiers who move
 
 ## Build and Install
 ### Using CMake
@@ -100,6 +101,14 @@ DXVK runs the game on Vulkan instead of on Direct3D 9. It comes with the mod and
 
 ## Configuration
 - Adjust settings in `Valkyria Chronicles/scripts/ValkyriaChroniclesFix.yml`
+
+### More about some settings
+- `hideHudKey`: menus, subtitles and black fades disappear too while you hold the key
+- `hideHudKey`: in the book, in story scenes and while characters talk, the key does nothing
+- `enemyLevelBonus`: counts from the start of a battle. A save made during a battle keeps the levels it was started with
+- `rankExtraTurns`: achievements for A ranks become easier
+- `showEnemyRanges`: an area ends at the first obstacle. For tanks it is that of the machine gun
+- `showEnemyRanges`: two guns of the big tank in chapter 16 have no area
 
 ### Save backups
 The copies are in `Valkyria Chronicles/savedata_backup`. Each name has the number of the save and the time it was made, in UTC.

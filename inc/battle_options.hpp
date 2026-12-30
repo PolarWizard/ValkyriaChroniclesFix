@@ -35,6 +35,7 @@ namespace BattleOptions
     struct Options {
         i32 enemyLevelBonus;    ///< Levels added to enemies.
         i32 rankExtraTurns;     ///< Turns added to what each rank allows.
+        bool showEnemyRanges;   ///< Marks on the command map where enemies fire at soldiers who move.
     };
 
     /**
