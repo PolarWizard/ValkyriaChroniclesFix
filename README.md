@@ -62,6 +62,7 @@ Adds support for ultrawide resolutions and additional features.
 - Diagonals on the d-pad work on controllers that are not Xbox ones
 - F10 and Alt+Space no longer stop the game until you press another key
 - Alt+Tab no longer changes the weapon, Alt+Enter no longer opens a menu, and Alt+Space no longer shoots
+- The click that brings you back to the game's window no longer counts in the game
 - Movies follow the volume settings: the higher one of music and effects counts
 - The sound moves along when you switch the output device in Windows or plug in headphones
   - Needs Windows 10 or later, stereo output, and the default output device in the game's launcher

@@ -210,6 +210,14 @@ namespace FixedStep
                 }
             }
 
+            /// Everything that is not down in the game now has to be let go before it counts.
+            void ignoreNew() {
+                for (size_t i = 0; i < size; i++) {
+                    ignored[i] = ~last[i];
+                    pressed[i] = 0;
+                }
+            }
+
             /// Makes every press and every release last a step. A press right after a release waits for the next one.
             void step(u8* state) {
                 add(state);
@@ -238,7 +246,24 @@ namespace FixedStep
             i32 wheelReads = 0;     ///< Reads in which the wheel had moved.
             const std::array<u32, 4>* keyboardId = nullptr;
             std::array<u32, 4>* lastUsed = nullptr;     ///< Id of the device whose buttons the game shows.
+            const u8* windowActive = nullptr;   ///< `0x0097d148`.
         } devices;
+
+        /// Ignores what was pressed while another window had the focus, such as the click that gave it back.
+        void ignoreOtherWindows() {
+            static bool wasActive = true;
+            const bool isActive = *devices.windowActive != 0;
+            if (isActive && !wasActive) {
+                // The game loses these two with the focus and has seen all their buttons up since.
+                devices.mouse = {};
+                devices.controllers.fill({});
+                devices.keyboard.ignoreNew();
+                devices.mouse.ignoreNew();
+                std::ranges::for_each(devices.pads, &Buttons<4>::ignoreNew);
+                std::ranges::for_each(devices.controllers, &Buttons<132>::ignoreNew);
+            }
+            wasActive = isActive;
+        }
 
         /// Tab, Enter, Escape and Space pressed together with Alt are for Windows. In the game they are X, Start, B and A.
         void ignoreWindowsKeys(const u8* keys) {
@@ -351,7 +376,7 @@ namespace FixedStep
         for (u32 i = 0; i < controllers; i++) {
             auto* controller = field<IDirectInputDevice8A*>(devices.server, controllerList + i * controllerSize);
             if (DIJOYSTATE2 state; controller != nullptr && SUCCEEDED(controller->Poll()) &&
-                SUCCEEDED(controller->GetDeviceState(sizeof(state), &state))) {
+                SUCCEEDED(controller->GetDeviceState(sizeof(state), &state)) && hasReported(i, state)) {
                 devices.controllers[i].add(controllerButtons(state).data());
             }
         }
@@ -449,6 +474,9 @@ namespace FixedStep
      * The game shows the buttons of the device used last, whose id is at `[0x01b84720]`. Keys and controllers set it
      * (`0x00823ef2` for the keys), but the mouse does not, so the buttons of a controller stayed. [`mouseUsed`] sets it too.
      *
+     * The window procedure keeps whether the window has the focus at `0x0097d148`. The game still makes three steps after it
+     * has lost it, so [`ignoreOtherWindows`] sees every change.
+     *
      * The game compares the angle of a d-pad with the direction of a button (`0x00823b69`, the d-pad's number in ECX), so a
      * diagonal was no direction at all. The hook answers with that direction if it is one of the two that are pressed.
      *
@@ -524,6 +552,7 @@ namespace FixedStep
                     devices.keyboard.step(reinterpret_cast<u8*>(ctx.ebx));
                 }
             });
+            devices.windowActive = field<const u8*>(find("C6 05 ?? ?? ?? ?? 01    EB 2A    81"), 0x02);
             const uintptr_t keyUsed = find("A1 ?? ?? ?? ??    8B 0D ?? ?? ?? ??    8B 15 ?? ?? ?? ??    A3 ?? ?? ?? ??    A1 ?? ?? ?? ??    89 0D ?? ?? ?? ??    89 15 ?? ?? ?? ??    A3 ?? ?? ?? ??    43    83 FB 18");
             devices.keyboardId = field<const std::array<u32, 4>*>(keyUsed, 0x01);
             devices.lastUsed = field<std::array<u32, 4>*>(keyUsed, 0x12);
@@ -550,6 +579,7 @@ namespace FixedStep
             });
             hook(find("D9 5C 24 1C    89 86 78 25 00 00") + 0x04, [](SafetyHookContext& ctx) {
                 devices.server = ctx.esi;
+                ignoreOtherWindows();
                 wheelZoom = 1.0f;
                 // The wheel and the scaled movement. Only a mouse that can be read sets them, else the last ones stayed.
                 field<i32>(ctx.esi, 0x2510) = 0;
