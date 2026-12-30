@@ -89,6 +89,7 @@ namespace FixedStep
         Elements drawn;                         ///< Of the last step.
         std::map<uintptr_t, Place> places;      ///< The markers projected in this step, by sprite.
         uintptr_t* currentCanvas = nullptr;     ///< `0x01a7eed8`.
+        uintptr_t* mapCursor = nullptr;         ///< `0x01b83510`: SlgCommandCursor, the cursor of the command map.
 
         void add(uintptr_t object, const Element& element) {
             u32 turn = 0;
@@ -119,14 +120,28 @@ namespace FixedStep
             }
         }
 
-        /// Whether something in the world went to another place, or passed from or to behind the camera.
+        /// How far the player has steered the map cursor in this step, 0 for everything else that stands at `place`.
+        f32 steered(const Place& place) {
+            uintptr_t cursor = *mapCursor;
+            if (cursor == 0) {
+                return 0.0f;
+            }
+            const Place& now = field<Place>(cursor, 0x100 + field<u32>(cursor, 0x1c0) * 0x10);
+            if (place[0] != now[0] || place[2] != now[2]) {
+                return 0.0f;
+            }
+            return std::hypot(field<f32>(cursor, 0x140), field<f32>(cursor, 0x148));
+        }
+
+        /// Whether something in the world went to another place, or passed from or to behind the camera. The height does not
+        /// count: over a unit the map cursor is at the height of its marker, elsewhere on the ground.
         bool changedPlace(const Element& element, const Element& before) {
             if (!element.place || !before.place) {
                 return element.place.has_value() != before.place.has_value();
             }
             const Place& a = *element.place;
             const Place& b = *before.place;
-            return std::hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) > maxWorldJump;
+            return std::hypot(a[0] - b[0], a[2] - b[2]) > maxWorldJump + steered(a);
         }
 
         /// Sets where `element` was a step ago, or leaves it where it is if it has nothing to do with `before`. A sprite can
@@ -221,6 +236,10 @@ namespace FixedStep
          * The HUD is computed once per step. A unit marker is projected with the camera of its step, so between two
          * steps it would stand still while the camera turns: it would shake on the unit it belongs to.
          *
+         * The mouse can move the cursor of the command map as far as it likes in one step. `FUN_00512ce0` adds what the player
+         * steers (`+0x140`, 0 if nothing) to its place (`+0x100`, one for each zoom level, the current one is at `+0x1c0`). A
+         * jump to another unit by a button is not steered.
+         *
          * How was this found?
          * Nearly all HUD parts are drawn by one of three functions, which copy the matrix on top of the canvas's matrix stack
          * into a new entry of the draw list:
@@ -266,6 +285,8 @@ namespace FixedStep
             uintptr_t textEnd = find("8B 7D 08    C7 07 ?? ?? ?? ??    33 D2") + 0x03;
             // The call before `text` starts with `push ebx; push ebp; mov ebp, [esp+0xc]; push edi; mov edi, [currentCanvas]`.
             currentCanvas = *reinterpret_cast<uintptr_t**>(Utils::resolveRelative(text - 0x05, 1, 5) + 0x09);
+
+            mapCursor = field<uintptr_t*>(find("8B 0D ?? ?? ?? ??    83 FA 02    75 19    8B 15"), 0x02);
 
             hook(sprite, [](SafetyHookContext& ctx) {
                 add(ctx.edi, { .item = ctx.eax });
