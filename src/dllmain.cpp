@@ -3622,12 +3622,14 @@ std::string listInputDevices() {
  *
  * Why it works:
  * - Every controller DirectInput can find is in Windows' list of input devices, which takes about 0.2 ms to read. The
- *   first hook keeps the list from before each search. The second hides a message from the game's test (`eax` is its
- *   `wParam`) if the list is still the same, so a new controller, mouse or keyboard is still found as before.
- * - The paths in that list have the same ids as WMI's answer, so the third hook looks there instead. It also knows the form
+ *   `search` hook keeps the list from before each search. The `message` hook hides a message from the game's test (`eax` is
+ *   its `wParam`) if the list is still the same, so a new controller, mouse or keyboard is still found as before. If a
+ *   controller could not be opened (`FUN_00822540`, called at `0x008229af`, returns 0), no message is hidden, so the next
+ *   one tries it again. The `opened` hook keeps that.
+ * - The paths in that list have the same ids as WMI's answer, so the `XInput` hook looks there instead. It also knows the form
  *   of Bluetooth controllers, `VID&0002045E_PID&02FD`. The game does not, and read Xbox ones twice, with A as X.
  * - With Steam Input on, DirectInput finds Steam's own controller (28DE:11FF), which neither list has. The game then read
- *   the controller twice and showed the keys, as it has no pictures for that one. The third hook counts it as XInput.
+ *   the controller twice and showed the keys, as it has no pictures for that one. The `XInput` hook counts it as XInput.
  * - `FUN_00822070` returns 0 if it cannot read a controller, but its caller only skips negative results. The empty state
  *   then counts as "up" held down until the next search, which hidden messages put off. The patch (`js` to `je`) skips it.
  * - A controller that was just found or lost is not acquired yet. `FUN_00822070` then acquires it and returns 1, still with
@@ -3646,6 +3648,7 @@ std::string listInputDevices() {
  */
 void fixDeviceChangeFreeze() {
     static std::string devices;     // The input devices at the game's last search for controllers.
+    static bool failed = false;     // A controller could not be opened in that search.
     static SafetyHookInline isXInputHook;
     Utils::SignatureHook searchHook {
         .tag = "fixDeviceChangeFreeze (search)",
@@ -3655,6 +3658,11 @@ void fixDeviceChangeFreeze() {
         .tag = "fixDeviceChangeFreeze (message)",
         .signature = "8B C5    83 E8 07    74 0C    2D F9 7F 00 00    74 05    83 E8 04    75 07    C6 05",
         .offset = 2
+    };
+    Utils::SignatureHook openedHook {
+        .tag = "fixDeviceChangeFreeze (opened)",
+        .signature = "56    8B 75 0C    E8 ?? ?? ?? ??    56    8B F8    E8 ?? ?? ?? ??    5F    5E    8B E5",
+        .offset = 9
     };
     Utils::SignatureHook xinputHook {
         .tag = "fixDeviceChangeFreeze (XInput)",
@@ -3678,11 +3686,17 @@ void fixDeviceChangeFreeze() {
     Utils::injectHook(enable, module, searchHook,
         [](SafetyHookContext& ctx) {
             devices = listInputDevices();
+            failed = false;
+        }
+    );
+    Utils::injectHook(enable, module, openedHook,
+        [](SafetyHookContext& ctx) {
+            failed = failed || ctx.eax == 0;
         }
     );
     Utils::injectHook(enable, module, messageHook,
         [](SafetyHookContext& ctx) {
-            if (!devices.empty() && devices == listInputDevices()) {
+            if (!failed && !devices.empty() && devices == listInputDevices()) {
                 ctx.eax = 0;
             }
         }
