@@ -74,6 +74,7 @@ namespace Gdiplus {
 // Local includes
 #include "utils.hpp"
 #include "fixed_step.hpp"
+#include "save_backup.hpp"
 
 // Version string
 constexpr std::string VERSION = "2.1.1";
@@ -92,6 +93,7 @@ typedef struct yml_t {
     bool hud;
     bool dxvk;
     bool skipLogo;
+    bool saveBackups;
 } yml_t;
 
 // Globals
@@ -432,6 +434,8 @@ void readYml() {
         yml.dxvk = config["dxvk"].as<bool>(false);
 
         yml.skipLogo = config["skipLogo"].as<bool>(false);
+
+        yml.saveBackups = config["saveBackups"].as<bool>(true);
     }
     catch (const std::exception& e) {
         // A missing or malformed file must not take the game down at startup.
@@ -449,6 +453,7 @@ void readYml() {
     LOG("HUD: {}", yml.hud);
     LOG("DXVK: {}", yml.dxvk);
     LOG("SkipLogo: {}", yml.skipLogo);
+    LOG("SaveBackups: {}", yml.saveBackups);
     LOG("-------------------------------------");
 }
 
@@ -3474,6 +3479,42 @@ void fixCutInSound() {
 }
 
 /**
+ * @brief Copies the saves to `savedata_backup` at start and after each save (`saveBackups`).
+ *
+ * @details
+ * The game empties the old file before it writes a save (`CREATE_ALWAYS` at `0x007e62e4`). If the game or the PC crashes
+ * before the save is complete, the slot is lost.
+ *
+ * How was this found?
+ * `FUN_006c20e0` is the save task, with its state at `[task+0x78]+0x08`. State 5 writes the file, all of it before it goes
+ * on, and closes it.
+ *
+ * Why it works:
+ * After state 5, saved or canceled, the task goes through `0x006c25dd` into state 99, its end. The file is closed
+ * there. State 99 leads to the same place, so only the first pass counts.
+ *
+ * @return void
+ */
+void installSaveBackups() {
+    Utils::SignatureHook hook {
+        .tag = __func__,
+        .signature = "8B 53 78    C7 42 08 63 00 00 00    8B 43 78    C7 40 0C 00 00 00 00    8B 8C 24 5C 33 00 00"
+    };
+    bool enable = yml.masterEnable && yml.saveBackups;
+    if (enable) {
+        backupSaves();
+    }
+    Utils::injectHook(enable, module, hook,
+        [](SafetyHookContext& ctx) {
+            uintptr_t state = *reinterpret_cast<uintptr_t*>(ctx.ebx + 0x78);
+            if (*reinterpret_cast<i32*>(state + 0x08) != 99) {
+                backupSaves();
+            }
+        }
+    );
+}
+
+/**
  * @brief The entry for a function in a module's import table, which every call of that import goes through.
  *
  * @return void** The entry, or nullptr if the module does not import the function by name.
@@ -3712,6 +3753,7 @@ BOOL APIENTRY DllMain(
             fixFocusSound();
             fixCutInSound();
             skipLogo();
+            installSaveBackups();
             if (yml.masterEnable) {
                 FixedStep::install();
             }

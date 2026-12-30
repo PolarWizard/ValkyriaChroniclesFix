@@ -48,6 +48,8 @@ Adds support for ultrawide resolutions and additional features.
   - Turn Steam Input off and set up the controller in the game's launcher
   - Share, Options, L3 and R3 still show as numbers
 - The screen no longer turns off while you play with a controller
+- Backs up your saves at start and after every save
+  - Without the mod, a crash while the game saves can cost you that save
 - Large Address Aware (4 GB patch, applied automatically)
 - Optional: runs on Vulkan with DXVK, off by default
 - Optional: skips the SEGA logo when the game starts (`skipLogo`)
@@ -84,6 +86,14 @@ DXVK runs the game on Vulkan instead of on Direct3D 9. It comes with the mod and
 
 ## Configuration
 - Adjust settings in `Valkyria Chronicles/scripts/ValkyriaChroniclesFix.yml`
+
+### Save backups
+The copies are in `Valkyria Chronicles/savedata_backup`. Each name has the number of the save and the time it was made, in UTC.
+- To get a save back, close the game and copy the file into the folder with the same number in `Valkyria Chronicles/savedata`
+- Move the save it replaces somewhere else first, then shorten the name of the copy to `playdata001.dat`, with the number of the save
+- The 60 newest copies are kept. The newest copy of each save is never deleted
+- With less than 100 MB free on the disk no copies are made
+- To turn this off, set `saveBackups: false`
 
 ## Screenshots
 | ![Demo1](images/ValkyriaChroniclesFix_1.gif) |

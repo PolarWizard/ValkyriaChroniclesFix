@@ -89,6 +89,7 @@ target_sources(${PROJECT_NAME} PRIVATE
     src/interp_effects.cpp
     src/interp_ribbons.cpp
     src/interp_hud.cpp
+    src/save_backup.cpp
 )
 
 # C++23 for std::format, std::span and designated initializers
