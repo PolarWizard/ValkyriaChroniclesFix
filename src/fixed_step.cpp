@@ -438,6 +438,9 @@ namespace FixedStep
      * - `0x005cf72f`, where each update flips the two water targets. The one not drawn to is the picture of the frame
      *   before, so a step that is not drawn must not flip them.
      * - `0x00821a4a` limits the refresh rate to 150. Only drawing follows it now, so the limit is raised.
+     * - `FUN_005ba810` searches the enemy's route: it tries 800 neighbours per update (`0x005bb2c5`) and gives up after 240
+     *   updates (`0x005ba8aa`). Twice as many tries and half the updates find the same routes in the same time as at
+     *   60 FPS.
      *
      * Why it works:
      * Drawing builds its matrices beside the ones in the lists and never changes the lists: a second call gives the same
@@ -458,6 +461,8 @@ namespace FixedStep
             uintptr_t render = find("53    8B 1D ?? ?? ?? ??    56    57    33 F6    8D BB 80 00 00 00");
             uintptr_t flip = find("8B 83 98 03 00 00    48    83 E0 01    89 83 98 03 00 00    D9 83 60 05 00 00");
             uintptr_t refreshLimit = find("81 F9 96 00 00 00    76 07    B9 96 00 00 00");
+            uintptr_t routeTries = find("81 7C 24 44 20 03 00 00    0F 8D");
+            uintptr_t routeUpdates = find("81 BE AC 02 00 00 F0 00 00 00    7E");
             uintptr_t timeStep = find("D9 15 ?? ?? ?? ??    D9 1D ?? ?? ?? ??    D9 05 ?? ?? ?? ??    D8 15");
             uintptr_t end = find("51    E8 ?? ?? ?? ??    E8 ?? ?? ?? ??    83 3D ?? ?? ?? ?? 00    C7 05 ?? ?? ?? ?? 00 00 00 00");
             // The second call empties the lists: `push ebx; push edi; mov edi, [canvasList]`.
@@ -509,6 +514,10 @@ namespace FixedStep
             std::string unlimited = "E8 03 00 00";  // 1000
             Utils::patch(refreshLimit + 0x02, unlimited);
             Utils::patch(refreshLimit + 0x09, unlimited);
+            std::string twiceTheTries = "40 06 00 00";      // 1600
+            std::string halfTheUpdates = "78 00 00 00";     // 120
+            Utils::patch(routeTries + 0x04, twiceTheTries);
+            Utils::patch(routeUpdates + 0x06, halfTheUpdates);
             spdlog::info("fixedStep : {} steps per second", stepsPerSecond);
         }
         catch (const std::exception& e) {
