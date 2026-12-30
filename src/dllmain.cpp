@@ -3255,6 +3255,8 @@ std::string listInputDevices() {
  * - The paths in that list have the same ids as WMI's answer, so the third hook looks there instead.
  * - `FUN_00822070` returns 0 if it cannot read a controller, but its caller only skips negative results. The empty state
  *   then counts as "up" held down until the next search, which hidden messages put off. The patch (`js` to `je`) skips it.
+ * - A controller that was just found or lost is not acquired yet. `FUN_00822070` then acquires it and returns 1, still with
+ *   the empty state: "up" for one update. The other patch (`setns al` to `xor al, al`) makes it return 0 there as well.
  *
  * What is left is one `EnumDevices` for each change of that list. A device with several entries can cause more than one.
  *
@@ -3289,8 +3291,15 @@ void fixDeviceChangeFreeze() {
         .patch = "84",
         .patchOffset = 3
     };
+    Utils::SignaturePatch acquiredPatch {
+        .tag = "fixDeviceChangeFreeze (acquired)",
+        .signature = "57    FF D1    8B F0    33 C0    5F    85 F6    5E    0F 99 C0",
+        .patch = "30 C0 90",
+        .patchOffset = 11
+    };
     bool enable = yml.masterEnable;
     Utils::injectPatch(enable, module, unreadablePatch);
+    Utils::injectPatch(enable, module, acquiredPatch);
     Utils::injectHook(enable, module, searchHook,
         [](SafetyHookContext& ctx) {
             devices = listInputDevices();
