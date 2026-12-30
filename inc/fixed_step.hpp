@@ -55,6 +55,7 @@ namespace FixedStep
     extern const Channel cameraChannel;
     extern const Channel modelChannel;
     extern const Channel effectChannel;
+    extern const Channel ribbonChannel;
     extern const Channel hudChannel;
     extern const Channel inputChannel;
 

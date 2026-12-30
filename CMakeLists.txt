@@ -87,6 +87,7 @@ target_sources(${PROJECT_NAME} PRIVATE
     src/interp_camera.cpp
     src/interp_models.cpp
     src/interp_effects.cpp
+    src/interp_ribbons.cpp
     src/interp_hud.cpp
 )
 
