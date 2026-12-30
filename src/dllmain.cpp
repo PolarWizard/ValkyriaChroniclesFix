@@ -3071,6 +3071,58 @@ void fixTextureSharpness() {
 }
 
 /**
+ * @brief Keeps the ground clear at a flat angle, with 16x anisotropic filtering.
+ *
+ * @details
+ * The game never turns anisotropic filtering on. A surface that is seen at a flat angle is squeezed together on the
+ * screen in one direction only, so its texture breaks up into noise that flickers when the camera moves.
+ *
+ * How was this found?
+ * `FUN_00826f20` binds the textures of a 3D model. It copies the filters from the table at `0x0088a648`, which only
+ * holds 2 (linear), and the anisotropy from the material, where it is 0 in every model of the game. The hook sits right
+ * after that, with the texture in ecx: magnifying filter at +0x1c, minifying filter in the low and mip filter in the
+ * high half of +0x1d, anisotropy at +0x24, number of mip levels at +0x2c. `FUN_0081e500` passes them on to Direct3D.
+ *
+ * Why it works:
+ * - Direct3D takes the average of up to 16 samples along the squeezed direction. A surface seen from the front gets one
+ *   sample as before. The bias of `fixTextureSharpness` stays: every sample comes from the largest level.
+ * - That bias makes every texture count as magnified. NVIDIA's driver goes by the minifying filter all the same and has
+ *   no anisotropic magnifying filter. On a card that has one it is set too.
+ * - Only 3D models come through here. The HUD, pictures, effects, plants, shadow maps and the paper and pencil passes
+ *   bind their textures elsewhere, and set the filters again themselves. Look-up tables and render targets have one level.
+ *
+ * @return void
+ */
+void fixFlatTextures() {
+    // `test [flags], 0x100; je; fld [bias]`.
+    Utils::SignatureHook hook {
+        .tag = __func__,
+        .signature = "F7 05 ?? ?? ?? ?? 00 01 00 00    74 1A    D9 05",
+        .offset = 0
+    };
+    bool enable = yml.masterEnable && engine.device != nullptr;
+    Utils::injectHook(enable, module, hook,
+        [](SafetyHookContext& ctx) {
+            static const D3DCAPS9 caps = [] {
+                D3DCAPS9 card{};
+                (*engine.device)->GetDeviceCaps(&card);
+                return card;
+            }();
+            u8* texture = reinterpret_cast<u8*>(ctx.ecx);
+            bool linear = texture[0x1c] == D3DTEXF_LINEAR && texture[0x1d] == (D3DTEXF_LINEAR << 4 | D3DTEXF_LINEAR);
+            if ((caps.TextureFilterCaps & D3DPTFILTERCAPS_MINFANISOTROPIC) != 0 && linear &&
+                *reinterpret_cast<u32*>(texture + 0x2c) > 1) {
+                if ((caps.TextureFilterCaps & D3DPTFILTERCAPS_MAGFANISOTROPIC) != 0) {
+                    texture[0x1c] = D3DTEXF_ANISOTROPIC;
+                }
+                texture[0x1d] = D3DTEXF_LINEAR << 4 | D3DTEXF_ANISOTROPIC;
+                texture[0x24] = static_cast<u8>((std::min)(caps.MaxAnisotropy, 16ul));
+            }
+        }
+    );
+}
+
+/**
  * @brief Draws a PlayStation button over a button picture of the game, if the picture belongs to a PlayStation pad.
  *
  * @param dds The game's picture: 128 bytes of DDS header, then BGRA pixels. May be null.
@@ -3600,6 +3652,7 @@ BOOL APIENTRY DllMain(
             fixPictureBlur();
             fixPencilStrokes();
             fixTextureSharpness();
+            fixFlatTextures();
             fixPlayStationPrompts();
             fixDeviceChangeFreeze();
             fixFocusSound();

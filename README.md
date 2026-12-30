@@ -17,6 +17,7 @@ Adds support for ultrawide resolutions and additional features.
 - Textures are as sharp on Intel Arc and newer Intel graphics, and with DXVK, as on NVIDIA cards
   - Without the mod they are softer there, and the striped curtain at the edge of the battlefield is missing
 - Pencil strokes in shadows are no longer stretched sideways on ultrawide screens
+- Clearer ground at a flat angle, most of all on paved streets
 - No bright line at the bottom edge of the Objectives screen
 - The "CLICK" of a mine, the emblem of a fallen soldier and similar effects have the right size and place above 1280x720
 - Text on the save and load screen fits its boxes whatever the display scaling of Windows is
