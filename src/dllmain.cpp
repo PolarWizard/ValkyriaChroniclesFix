@@ -4347,6 +4347,7 @@ BOOL APIENTRY DllMain(
             installSaveBackups();
             if (yml.masterEnable) {
                 addMenuWheel();
+                fixMenuStick();
                 fixMovieVolume();
                 setVoiceVolume(yml.voiceVolume);
                 BattleOptions::install(module, yml.battle);

@@ -33,5 +33,6 @@
 #include "utils.hpp"
 
 void addMenuWheel();
+void fixMenuStick();
 void fixMovieVolume();
 void setVoiceVolume(i32 percent);

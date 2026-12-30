@@ -24,7 +24,7 @@
 
 /**
  * @file menus_sound.cpp
- * @brief The mouse wheel in menus, and the volume of movies and voices.
+ * @brief The mouse wheel, the stick and held buttons in menus, and the volume of movies and voices.
  */
 
 #include <windows.h>
@@ -144,6 +144,47 @@ void addMenuWheel() {
                 held = turned > 0 ? up : down;
                 turned -= turned > 0 ? WHEEL_DELTA : -WHEEL_DELTA;
             }
+        }
+    );
+}
+
+/**
+ * @brief Takes only the stronger direction of the left stick in menus.
+ *
+ * @details
+ * A stick pushed right and a little down counted as both. A menu then moved a row down instead of changing the choice.
+ *
+ * How was this found?
+ * Menus get their direction from `FUN_0058b080`. At `0x0058b096` ESI is the pad and EDX what was just pressed or repeated on
+ * the sticks: 1 for up, 2 for down, 4 for left and 8 for right of the left one. It is at pad `+0xb4` (side) and `+0x8c`
+ * (height). The d-pad and the arrow keys are in ECX.
+ *
+ * Why it works:
+ * The directions of the weaker axis are left out in every update, because the second one can come a few updates after the
+ * first. The game reports a direction only once, when it leaves the dead zone. If the stick rolls on from right to down, down
+ * therefore waits until it is the stronger one. The limit of a half keeps out what a stick does on its way back. `+0x4c` is
+ * what is held. The keys that move the stick are equally strong on both axes and stay as they are.
+ *
+ * @return void
+ */
+void fixMenuStick() {
+    Utils::SignatureHook hook {
+        .tag = __func__,
+        .signature = "0B 56 54    0B 4E 50    57    8B FA    8B F1    33 C0",
+        .offset = 0x06
+    };
+    Utils::injectHook(true, module, hook,
+        [](SafetyHookContext& ctx) {
+            static u32 waiting = 0;
+            const f32 side = std::abs(field<f32>(ctx.esi, 0xb4));
+            const f32 height = std::abs(field<f32>(ctx.esi, 0x8c));
+            const u32 weaker = side > height ? 0x3 : height > side ? 0xc : 0;
+            waiting = (waiting | (ctx.edx & weaker)) & field<u32>(ctx.esi, 0x4c);
+            if ((std::max)(side, height) > 0.5f) {
+                ctx.edx |= waiting & ~weaker;
+                waiting &= weaker;
+            }
+            ctx.edx &= ~weaker;
         }
     );
 }
