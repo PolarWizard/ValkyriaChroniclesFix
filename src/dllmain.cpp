@@ -2871,6 +2871,8 @@ std::string listInputDevices() {
  *   first hook keeps the list from before each search. The second hides a message from the game's test (`eax` is its
  *   `wParam`) if the list is still the same, so a new controller, mouse or keyboard is still found as before.
  * - The paths in that list have the same ids as WMI's answer, so the third hook looks there instead.
+ * - `FUN_00822070` returns 0 if it cannot read a controller, but its caller only skips negative results. The empty state
+ *   then counts as "up" held down until the next search, which hidden messages put off. The patch (`js` to `je`) skips it.
  *
  * What is left is one `EnumDevices` for each change of that list. A device with several entries can cause more than one.
  *
@@ -2878,7 +2880,8 @@ std::string listInputDevices() {
  *
  * Known limit: a DirectInput controller that goes and comes back before the game reads its messages, for example while
  * the PC wakes from sleep, counts as unchanged. The game then keeps its old device and only acquires it again
- * (`FUN_00822070`). If that ever loses a controller, compare arrival times too.
+ * (`FUN_00822070`). If that fails, the controller does nothing until the next change. If that ever happens with a real
+ * one, compare arrival times too.
  *
  * @return void
  */
@@ -2898,7 +2901,14 @@ void fixDeviceChangeFreeze() {
         .tag = "fixDeviceChangeFreeze (XInput)",
         .signature = "81 EC 88 00 00 00    53    55    56    57    33 DB    6A 4C"
     };
+    Utils::SignaturePatch unreadablePatch {
+        .tag = "fixDeviceChangeFreeze (unreadable)",
+        .signature = "85 C0    0F 88 ?? ?? ?? ??    BB FE FF FF FF",
+        .patch = "84",
+        .patchOffset = 3
+    };
     bool enable = yml.masterEnable;
+    Utils::injectPatch(enable, module, unreadablePatch);
     Utils::injectHook(enable, module, searchHook,
         [](SafetyHookContext& ctx) {
             devices = listInputDevices();
