@@ -91,6 +91,7 @@ typedef struct yml_t {
     bool borderless;
     bool hud;
     bool dxvk;
+    bool skipLogo;
 } yml_t;
 
 // Globals
@@ -429,6 +430,8 @@ void readYml() {
         yml.hud = config["hud"].as<bool>(true);
 
         yml.dxvk = config["dxvk"].as<bool>(false);
+
+        yml.skipLogo = config["skipLogo"].as<bool>(false);
     }
     catch (const std::exception& e) {
         // A missing or malformed file must not take the game down at startup.
@@ -445,6 +448,7 @@ void readYml() {
     LOG("Borderless: {}", yml.borderless);
     LOG("HUD: {}", yml.hud);
     LOG("DXVK: {}", yml.dxvk);
+    LOG("SkipLogo: {}", yml.skipLogo);
     LOG("-------------------------------------");
 }
 
@@ -3475,6 +3479,33 @@ void** findImport(HMODULE importer, const char* name) {
 }
 
 /**
+ * @brief Skips the logo movie at start (`skipLogo`).
+ *
+ * @details
+ * The start of the game is the sequence "Boot Checker" (`FUN_005cd9e0`, state at `+0x60`). State 5 opens
+ * `MOVIE/SEGALOGO.SFD` (3 s), state 10 starts loading the system data, and the states after it wait for the movie to end
+ * and for the system data. The title comes after that.
+ *
+ * How was this found?
+ * The file name is used only at `0x005cdb43`, in state 5.
+ *
+ * Why it works:
+ * State 0 jumps to state 5 because the sequence always asks for the movie (`+0x8c`). The jump now goes to state 10. The
+ * movie object (`+0x90`) then stays null, which the game handles as a movie that could not be opened: it counts as over,
+ * nothing is drawn, and nothing is freed at the end. Loading is not touched, and the title still waits for it.
+ *
+ * @return void
+ */
+void skipLogo() {
+    Utils::SignaturePatch patch {
+        .tag = __func__,
+        .signature = "0F 85 E3 00 00 00    8B 4E 7C    8B 46 78    51    BB 01 00 00 00",
+        .patch = "0F 85 67 01 00 00"    // jne 0x005cdb94
+    };
+    Utils::injectPatch(yml.masterEnable && yml.skipLogo, module, patch);
+}
+
+/**
  * @brief Writes an import table entry, which is read-only memory.
  */
 void writeImport(void** entry, void* function) {
@@ -3657,6 +3688,7 @@ BOOL APIENTRY DllMain(
             fixDeviceChangeFreeze();
             fixFocusSound();
             fixCutInSound();
+            skipLogo();
             if (yml.masterEnable) {
                 FixedStep::install();
             }

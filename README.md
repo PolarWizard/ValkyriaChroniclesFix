@@ -48,6 +48,7 @@ Adds support for ultrawide resolutions and additional features.
   - Share, Options, L3 and R3 still show as numbers
 - Large Address Aware (4 GB patch, applied automatically)
 - Optional: runs on Vulkan with DXVK, off by default
+- Optional: skips the SEGA logo when the game starts (`skipLogo`)
 
 ## Build and Install
 ### Using CMake

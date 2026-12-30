@@ -20,3 +20,6 @@ dxvk: false
 # Unstretches, constrains, and centers the HUD and menus to 16:9.
 # Full screen fades, menu dimmers, screen effects and the 3D view still cover the whole screen.
 hud: true
+
+# Skips the SEGA logo when the game starts.
+skipLogo: false
