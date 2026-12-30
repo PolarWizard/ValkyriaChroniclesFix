@@ -71,6 +71,10 @@ cmake --install .
 ### Using Release
 Download and follow instructions in [latest release](https://github.com/PolarWizard/ValkyriaChroniclesFix/releases)
 
+### Linux and Steam Deck
+Others report that this works. The author has not tested it.
+- Set the launch options of the game in Steam to `WINEDLLOVERRIDES="dinput8=n,b" %command%`
+
 ### DXVK (optional)
 DXVK runs the game on Vulkan instead of on Direct3D 9. It comes with the mod and is off by default.
 - To turn it on, set `dxvk: true` in `scripts/ValkyriaChroniclesFix.yml`

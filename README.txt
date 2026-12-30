@@ -6,3 +6,6 @@
 ## Configuration
 - Adjust settings in `scripts/ValkyriaChroniclesFix.yml`
 - Copies of your saves are in `savedata_backup`. To turn them off, set `saveBackups: false`
+
+## Linux and Steam Deck
+- Others report that it works with these launch options in Steam: `WINEDLLOVERRIDES="dinput8=n,b" %command%`
