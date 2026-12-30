@@ -276,6 +276,16 @@ namespace {
     }
 
     /**
+     * @brief How many pixels one pixel of the original 1280x720 picture covers, for effects sized in pixels.
+     *
+     * @details
+     * Goes by the height, so it is the same for every aspect ratio. At least 1, which leaves lower resolutions alone.
+     */
+    __forceinline f32 pixelScale() {
+        return (std::max)(static_cast<f32>(*screenStruct.boxHeight) / 720.0f, 1.0f);
+    }
+
+    /**
      * @brief The pixel x at which a screen's 2D map puts virtual x = 0: `DW/2 + s * (offx - DW/2)`.
      */
     __forceinline f32 originX(uintptr_t scr) {
@@ -3157,6 +3167,63 @@ void fixPictureBlur() {
 }
 
 /**
+ * @brief Draws thicker ink outlines at high resolutions, and their pencil grain as large as at 1280x720.
+ *
+ * @details
+ * Two passes draw them. The first (`FUN_005d5c60`, `VL_DepthEdge.shbin`) compares the depth of points one pixel apart. The
+ * second (`FUN_005d6b00`, `VL_EdgeTwist.shbin`) averages four points one pixel apart and lays a grain picture of 128x128
+ * pixels over the lines. At 3840x2160 lines and grain have a third of the size they were drawn for, and lines on soft
+ * shapes are fainter, because the depth changes less from one pixel to the next.
+ *
+ * How was this found?
+ * `W / 128` and `H / 128` at `0x005d6c4b`, and `0.5 / W` and `0.5 / H` with all four signs at `0x005d5f69`.
+ *
+ * Why it works:
+ * The first hook sits before the four offsets are handed to the shader and moves the points apart. In the second pass
+ * the grain repeats `[ebp-0x18]` by `[ebp-0x14]` times, and `[ebp-4]` by `[ebp-0x30]` is the size the four offsets are
+ * divided by next, so the second hook divides all of them.
+ *
+ * The points only move apart by the square root of the scale. Four points are too few for more: with the whole scale,
+ * lines turn into soft gray bands, and the gaps between strands of hair fill up.
+ *
+ * @return void
+ */
+void fixInkLines() {
+    // `fstp [ebp-0xbc]; call; add esp, 4; push 0xad`
+    Utils::SignatureHook edgeHook {
+        .tag = "fixInkLines (edge)",
+        .signature = "D9 9D 44 FF FF FF    E8 ?? ?? ?? ??    83 C4 04    68 AD 00 00 00",
+        .offset = 6
+    };
+    // `fstp [ebp-0x18]; fmulp; fstp [ebp-0x14]; call`
+    Utils::SignatureHook grainHook {
+        .tag = "fixInkLines (grain)",
+        .signature = "D9 5D E8    DE C9    D9 5D EC    E8",
+        .offset = 8
+    };
+    bool enable = yml.masterEnable && screenStruct.boxHeight != nullptr;
+    Utils::injectHook(enable, module, edgeHook,
+        [](SafetyHookContext& ctx) {
+            for (uintptr_t offset : { 0x190, 0x180, 0x1A0, 0x1B0 }) {
+                f32* point = reinterpret_cast<f32*>(ctx.ebp - offset);
+                point[0] *= std::sqrt(pixelScale());
+                point[1] *= std::sqrt(pixelScale());
+            }
+        }
+    );
+    Utils::injectHook(enable, module, grainHook,
+        [](SafetyHookContext& ctx) {
+            for (uintptr_t offset : { 0x18, 0x14 }) {
+                *reinterpret_cast<f32*>(ctx.ebp - offset) /= pixelScale();
+            }
+            for (uintptr_t offset : { 0x04, 0x30 }) {
+                *reinterpret_cast<f32*>(ctx.ebp - offset) /= std::sqrt(pixelScale());
+            }
+        }
+    );
+}
+
+/**
  * @brief Draws the pencil strokes in shadows as steep on ultrawide screens as at 16:9.
  *
  * @details
@@ -3882,6 +3949,7 @@ BOOL APIENTRY DllMain(
             fixSmallAim();
             fixPlayTime();
             fixPictureBlur();
+            fixInkLines();
             fixPencilStrokes();
             fixTextureSharpness();
             fixFlatTextures();
