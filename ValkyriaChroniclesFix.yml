@@ -40,3 +40,13 @@ voiceVolume: 100
 # Menus, subtitles and black fades disappear too while the key is held.
 # In the book, in story scenes and while characters talk, the key does nothing.
 hideHudKey: none
+
+# Levels added to enemies, 0 to 25. 0 is the original game. Enemies do not go above level 25, aces not above 30.
+# 5 to 10 for a first run, 15 to 20 for New Game Plus. Tanks and most named enemies stay as they are.
+# Counts from the start of a battle. A save made during a battle keeps the levels it was started with.
+enemyLevelBonus: 0
+
+# Turns added to what each rank allows, 0 to 10. 0 is the original game.
+# The turn that ends the battle stays the same. A better rank gives more money and experience,
+# and achievements for A ranks become easier.
+rankExtraTurns: 0

@@ -60,6 +60,9 @@ Adds support for ultrawide resolutions and additional features.
 - Optional: skips the SEGA logo when the game starts (`skipLogo`)
 - Optional: quieter voices in talks and battles
 - Optional: a key that hides the HUD in battles while you hold it, for clean pictures (`hideHudKey`)
+- Optional changes to battles, all off by default
+  - Enemies with higher levels
+  - More turns to earn each rank
 
 ## Build and Install
 ### Using CMake

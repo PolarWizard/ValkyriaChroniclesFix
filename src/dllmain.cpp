@@ -76,6 +76,7 @@ namespace Gdiplus {
 #include "fixed_step.hpp"
 #include "save_backup.hpp"
 #include "menus_sound.hpp"
+#include "battle_options.hpp"
 
 // Version string
 constexpr std::string VERSION = "2.1.1";
@@ -98,6 +99,7 @@ typedef struct yml_t {
     i32 enemyTurnSpeed;
     i32 voiceVolume;
     i32 hideHudKey;     ///< 1 to 12 for F1 to F12, 0 for none.
+    BattleOptions::Options battle;
 } yml_t;
 
 // Globals
@@ -453,6 +455,9 @@ void readYml() {
                 yml.hideHudKey = i;
             }
         }
+
+        yml.battle.enemyLevelBonus = std::clamp(config["enemyLevelBonus"].as<i32>(0), 0, 25);
+        yml.battle.rankExtraTurns = std::clamp(config["rankExtraTurns"].as<i32>(0), 0, 10);
     }
     catch (const std::exception& e) {
         // A missing or malformed file must not take the game down at startup.
@@ -474,6 +479,8 @@ void readYml() {
     LOG("EnemyTurnSpeed: {}", yml.enemyTurnSpeed);
     LOG("VoiceVolume: {}", yml.voiceVolume);
     LOG("HideHudKey: {}", yml.hideHudKey != 0 ? std::format("F{}", yml.hideHudKey) : "none");
+    LOG("EnemyLevelBonus: {}", yml.battle.enemyLevelBonus);
+    LOG("RankExtraTurns: {}", yml.battle.rankExtraTurns);
     LOG("-------------------------------------");
 }
 
@@ -3880,6 +3887,7 @@ BOOL APIENTRY DllMain(
                 addMenuWheel();
                 fixMovieVolume();
                 setVoiceVolume(yml.voiceVolume);
+                BattleOptions::install(module, yml.battle);
                 FixedStep::install(yml.enemyTurnSpeed, engine.pads, engine.activePad, yml.hideHudKey);
             }
         }
