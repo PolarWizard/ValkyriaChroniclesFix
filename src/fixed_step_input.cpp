@@ -34,7 +34,10 @@
 #include <xinput.h>
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <bit>
+#include <span>
+#include <vector>
 
 #include "fixed_step.hpp"
 
@@ -227,6 +230,7 @@ namespace FixedStep
             Buttons<256> keyboard;
             Buttons<8> mouse;
             std::array<Buttons<132>, 20> controllers;   ///< Read through DirectInput, see [`controllerButtons`].
+            std::array<bool, 20> reported{};    ///< Those controllers have sent a report since they were acquired.
             LONG x = 0, y = 0, wheel = 0;   ///< Reading the mouse sets its counts back to 0.
             i32 wheelReads = 0;     ///< Reads in which the wheel had moved.
             const std::array<u32, 4>* keyboardId = nullptr;
@@ -270,6 +274,52 @@ namespace FixedStep
                 buttons[128 + i] = angle < 36000 && angle % 9000 == 0 ? 1 << (angle / 9000) : 0;
             }
             return buttons;
+        }
+
+        /// Whether controller `i` has sent a report. Until then its state is empty: axes at 0, nothing pressed.
+        bool hasReported(size_t i, const DIJOYSTATE2& state) {
+            constexpr DIJOYSTATE2 empty{ .rgdwPOV = { 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff } };
+            return devices.reported[i] = devices.reported[i] || std::memcmp(&state, &empty, sizeof(state)) != 0;
+        }
+
+        /// The axes of a DirectInput device and where they rest.
+        struct Axes {
+            GUID id;
+            i32 settling = stepsPerSecond / 2;  ///< Reads that may come before the device's first report.
+            std::array<LONG, 6> rest{};
+            std::array<bool, 6> moved{};
+        };
+
+        /**
+         * @brief Leaves an axis in the centre until it moves.
+         *
+         * @details
+         * Pedals, throttles and the like can rest at the end of an axis. The game took that for a stick that is held all the
+         * time. An axis that has moved once stays as it is, so a stick works from its first movement on.
+         *
+         * Known limit: a pedal that was used once is passed on from then on, also where it rests.
+         */
+        void centreRestingAxes(uintptr_t controller, DIJOYSTATE2& state, bool reported) {
+            static std::vector<Axes> known;
+            const GUID& id = field<GUID>(controller, 0x14);
+            auto axes = std::ranges::find(known, id, &Axes::id);
+            if (axes == known.end()) {
+                axes = known.insert(axes, Axes{ .id = id });
+            }
+            const bool settled = axes->settling == 0;
+            axes->settling -= !settled;
+            std::span values(&state.lX, axes->rest.size());
+            for (size_t i = 0; i < values.size(); i++) {
+                if (!settled) {
+                    axes->rest[i] = values[i];
+                }
+                else if (reported && std::abs(values[i] - axes->rest[i]) > 0xccc) {     // the game's dead zone
+                    axes->moved[i] = true;
+                }
+                if (!axes->moved[i]) {
+                    values[i] = 0;
+                }
+            }
         }
     }
 
@@ -411,6 +461,7 @@ namespace FixedStep
                         controller->Acquire();
                     }
                 }
+                devices.reported = {};
                 if (field<u32>(ctx.esi, 0x2598) != 0) {
                     Sleep(10);
                 }
@@ -428,10 +479,15 @@ namespace FixedStep
             hook(find("E8 ?? ?? ?? ??    85 C0    0F ?? ?? ?? ?? ??    BB FE FF FF FF") + 0x05, [](SafetyHookContext& ctx) {
                 const uintptr_t controller = ctx.ebp - 0x28;
                 const size_t i = (controller - ctx.esi - controllerList) / controllerSize;
-                if (ctx.eax == 0 || i >= devices.controllers.size()) {
+                if (i >= devices.controllers.size()) {
+                    return;
+                }
+                if (ctx.eax == 0) {
+                    devices.reported[i] = false;    // it was only acquired
                     return;
                 }
                 auto& state = field<DIJOYSTATE2>(controller, 0x24);
+                centreRestingAxes(controller, state, hasReported(i, state));
                 const auto down = controllerButtons(state);
                 auto buttons = down;
                 devices.controllers[i].step(buttons.data());

@@ -56,6 +56,7 @@ Adds support for ultrawide resolutions and additional features.
 - Controller buttons show when you use a controller with Steam Input on
   - Without the mod the keys can stay on screen
 - Moving or clicking the mouse shows the keys again after you used a controller
+- Pedals, throttles and similar devices you do not touch no longer act as a stick that is held
 - Movies follow the volume settings: the higher one of music and effects counts
 - The sound moves along when you switch the output device in Windows or plug in headphones
   - Needs Windows 10 or later, stereo output, and the default output device in the game's launcher
