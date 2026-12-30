@@ -229,7 +229,24 @@ namespace FixedStep
             std::array<Buttons<132>, 20> controllers;   ///< Read through DirectInput, see [`controllerButtons`].
             LONG x = 0, y = 0, wheel = 0;   ///< Reading the mouse sets its counts back to 0.
             i32 wheelReads = 0;     ///< Reads in which the wheel had moved.
+            const std::array<u32, 4>* keyboardId = nullptr;
+            std::array<u32, 4>* lastUsed = nullptr;     ///< Id of the device whose buttons the game shows.
         } devices;
+
+        /// Shows the keys instead of a controller's buttons when the mouse is used.
+        void mouseUsed(const DIMOUSESTATE2& state) {
+            // The ids of the two sets of keys end with 0. No controller's id does.
+            if (devices.lastUsed->back() == 0) {
+                return;
+            }
+            const bool clicked = std::ranges::any_of(state.rgbButtons, [](BYTE button) { return button != 0; });
+            // A controller that rumbles on the desk moves the mouse a little, so it only counts while nothing else is used.
+            const bool moved = std::abs(state.lX) + std::abs(state.lY) > 2 || state.lZ != 0;
+            const bool othersIdle = field<u64>(devices.server, 0x2568) == 0 && field<u64>(devices.server, 0x2570) == 0;
+            if (clicked || (moved && othersIdle)) {
+                *devices.lastUsed = *devices.keyboardId;
+            }
+        }
 
         f32 wheelZoom = 1.0f;   ///< How much of a step the zoom button is held, if only the wheel holds it.
 
@@ -363,6 +380,9 @@ namespace FixedStep
      * released and pressed again since then, it is up for one step and down in the next: the game sees two presses. For any
      * movement of the wheel, however small, the game zooms as far as in one update. So the zoom is that of 1/60 s for each
      * read in which the wheel had moved, up to the length of the step.
+     *
+     * The game shows the buttons of the device used last, whose id is at `[0x01b84720]`. Keys and controllers set it
+     * (`0x00823ef2` for the keys), but the mouse does not, so the buttons of a controller stayed. [`mouseUsed`] sets it too.
      */
     const Channel inputChannel {
         .install = [] {
@@ -409,6 +429,9 @@ namespace FixedStep
                     devices.keyboard.step(reinterpret_cast<u8*>(ctx.ebx));
                 }
             });
+            const uintptr_t keyUsed = find("A1 ?? ?? ?? ??    8B 0D ?? ?? ?? ??    8B 15 ?? ?? ?? ??    A3 ?? ?? ?? ??    A1 ?? ?? ?? ??    89 0D ?? ?? ?? ??    89 15 ?? ?? ?? ??    A3 ?? ?? ?? ??    43    83 FB 18");
+            devices.keyboardId = field<const std::array<u32, 4>*>(keyUsed, 0x01);
+            devices.lastUsed = field<std::array<u32, 4>*>(keyUsed, 0x12);
             hook(find("53    6A 14    50    FF D2    85 C0") + 0x06, [](SafetyHookContext& ctx) {
                 if (SUCCEEDED(ctx.eax)) {
                     auto& state = *reinterpret_cast<DIMOUSESTATE2*>(ctx.ebx);
@@ -417,6 +440,7 @@ namespace FixedStep
                     state.lX += devices.x;
                     state.lY += devices.y;
                     state.lZ += devices.wheel;
+                    mouseUsed(state);
                     if (state.lZ != 0 && field<i16>(ctx.esi, 0x2574) == 0) {
                         wheelZoom = (std::min)(static_cast<f32>(devices.wheelReads), stepTime) / stepTime;
                     }
