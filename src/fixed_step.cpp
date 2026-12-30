@@ -339,7 +339,9 @@ namespace FixedStep
             f32 alpha = std::clamp(1.0f - timeLeft / step, 0.0f, 1.0f);
             clock.lastFrame = clock.frameDue;
 
-            setTimeSteps((std::min)(sinceLast, maxSteps * stepTime));
+            // When loading starts, the last frame can have been meant for a later time than this one. The save list counts
+            // the milliseconds in unsigned numbers, so a negative step stops the game for almost a minute.
+            setTimeSteps(std::clamp(sinceLast, 0.0f, maxSteps * stepTime));
             for (const Channel* channel : channels) {
                 channel->open(alpha, cameraCut);
             }
