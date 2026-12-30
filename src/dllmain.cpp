@@ -3505,6 +3505,34 @@ bool drawPlayStationButton(u8* dds, u32 size, const GUID& pad, i32 button) {
 }
 
 /**
+ * @brief Swaps the Xbox pictures of the left stick's left and right, which the game shows the wrong way round.
+ *
+ * @details
+ * The game's default buttons for an Xbox controller (`0x01704ce8`) have left at + and right at - for the left stick, but
+ * not for the right one. Only the pictures are made from them, also those the launcher writes to `keycap_config.xml`. The
+ * stick itself works. If the player's own buttons have left at -, the pictures are right and stay.
+ *
+ * Called from the first hook of [`fixPlayStationPrompts`]: the pictures are loaded, and no texture has them yet.
+ */
+void swapStickPictures() {
+    constexpr i32 left = 4, right = 5;
+    constexpr GUID xbox{ 0x11111111, 0x1111, 0x1111, { 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11 } };
+    if (padBinding(padSettings, xbox, left)->direction != 1) {
+        return;
+    }
+    std::span prompts(buttonPrompts, 168);
+    for (ButtonPrompt& prompt : prompts) {
+        auto other = std::ranges::find_if(prompts, [&](const ButtonPrompt& p) {
+            return p.button == right && p.width == prompt.width && p.height == prompt.height;
+        });
+        if (prompt.button == left && other != prompts.end()) {
+            std::swap(prompt.fixedPictures[4], other->fixedPictures[4]);
+            std::swap(prompt.fixedPictures[5], other->fixedPictures[5]);
+        }
+    }
+}
+
+/**
  * @brief Shows PlayStation buttons for a PlayStation controller the game reads through DirectInput.
  *
  * @details
@@ -3554,6 +3582,7 @@ void fixPlayStationPrompts() {
     }
     Utils::injectHook(buttonPrompts != nullptr && padBinding != nullptr, module, hook,
         [](SafetyHookContext& ctx) {
+            swapStickPictures();
             bool drawn = false;
             for (ButtonPrompt& prompt : std::span(buttonPrompts, 168)) {
                 for (PadPicture& picture : std::span(prompt.first, prompt.last)) {
