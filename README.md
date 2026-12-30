@@ -17,6 +17,7 @@ Adds support for ultrawide resolutions and additional features.
 - Textures are as sharp on Intel Arc and newer Intel graphics, and with DXVK, as on NVIDIA cards
   - Without the mod they are softer there, and the striped curtain at the edge of the battlefield is missing
 - No bright line at the bottom edge of the Objectives screen
+- The "CLICK" of a mine, the emblem of a fallen soldier and similar effects have the right size and place above 1280x720
 - Units evade shots at every resolution, not only at 1280x720
 - Units that evade have as much time to get out of the way at every frame rate as at 30 FPS
   - Without the mod, the first bullet often still hits them above 30 FPS

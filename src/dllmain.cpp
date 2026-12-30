@@ -306,6 +306,16 @@ namespace {
     }
 
     /**
+     * @brief Whether a HyScreen scales by `height / 720` on both axes and puts virtual (0, 0) at pixel (`x`, 0).
+     */
+    __forceinline bool hasMap(uintptr_t scr, f32 height, f32 x) {
+        f32 scale = height / 720.0f;
+        return std::fabs(*reinterpret_cast<f32*>(scr + 0x88) - scale) < 1e-3f &&
+            std::fabs(*reinterpret_cast<f32*>(scr + 0x8c) - scale) < 1e-3f &&
+            std::fabs(originX(scr) - x) < 1.0f && std::fabs(originY(scr)) < 1.0f;
+    }
+
+    /**
      * @brief Whether a HyScreen carries the centered 16:9 map that `fixHud` gives the UI screen table.
      *
      * @details
@@ -319,11 +329,25 @@ namespace {
         if (scr == 0 || engine.displaySize == nullptr || !screen.hudCentred || cutEnv(env)) {
             return false;
         }
-        f32 s169 = screen.height / 720.0f;
-        f32 s = *reinterpret_cast<f32*>(scr + 0x88);
-        f32 t = *reinterpret_cast<f32*>(scr + 0x8c);
-        return std::fabs(s - s169) < 1e-3f && std::fabs(t - s169) < 1e-3f &&
-            std::fabs(originX(scr) - screen.offset169) < 1.0f && std::fabs(originY(scr)) < 1.0f;
+        return hasMap(scr, screen.height, screen.offset169);
+    }
+
+    /**
+     * @brief Whether a HyScreen carries the map that every UI screen has: [`centredMap`] on an ultrawide screen, and on
+     * any other the 16:9 box of the game itself.
+     *
+     * @details
+     * For what the game gets wrong at 16:9 as well. `screen` is only filled in for ultrawide screens, so the height is that
+     * of the game's box, which is also right with bars above and below. False for pixel screens and in talk cuts too.
+     */
+    __forceinline bool scaledMap(uintptr_t scr, uintptr_t env) {
+        if (screen.ultrawide) {
+            return centredMap(scr, env);
+        }
+        if (scr == 0 || engine.displaySize == nullptr || screenStruct.boxHeight == nullptr || cutEnv(env)) {
+            return false;
+        }
+        return hasMap(scr, static_cast<f32>(*screenStruct.boxHeight), 0.0f);
     }
 
     /// A rectangle in back-buffer pixels.
@@ -2073,7 +2097,9 @@ namespace {
  * @details
  * The Acrobata effect system draws its 2D overlays through the current scene context, which is screen B by
  * default. They are authored in pixels of DisplayWidth/Height but the screen-B map treats them as virtual units,
- * so with the centered HUD they land at `OX + s * x`: a full-screen overlay leaves the left `OX` pixels uncovered.
+ * so they land at `OX + s * x`. With the centered HUD a full-screen overlay leaves the left `OX` pixels uncovered. At
+ * 16:9 `OX` is 0, but above 1280x720 everything is still too large by `s` and too far to the lower right: at 3840x2160
+ * the "CLICK" of a mine is outside the screen, and the emblem of a fallen soldier 3 times as large.
  * - **_abmTexScreen** (`FUN_00704580`, drawn by `FUN_00704cc0`): corners are an anchor (DisplayWidth/Height
  *   pixels, or a projected point) plus a relative size, flagged per axis as a fraction of the screen.
  * - **_abmTranslateNormal2d** (`FUN_00713b00`) writes a pixel translation, **_abmTranslateGoal2d**
@@ -2089,7 +2115,8 @@ namespace {
  * The corners become virtual displacements (divided by `s`, flagged sizes included), and the screen origin is
  * subtracted once from the world translation for the draw and restored after it, so every placement
  * (Scale/Rotate/Goal2d/Normal2d in any order) lands in pixels as at 16:9: full-screen overlays cover 0..W.
- * Flare elements are re-centred on their lerp points and the glare quad converted to virtual units.
+ * Flare elements are re-centred on their lerp points and the glare quad converted to virtual units. At 16:9 all of this
+ * comes down to the division by `s`, and at 1280x720 it changes nothing. [`scaledMap`] tells whether a screen needs it.
  *
  * The game's 165 TexScreens were classified from the shipped effect data: 133 ScreenPoint (mode 1, a projected
  * point plus a size in screen fractions), 20 Full (flagged 0..1), 1 FullUnflagged (0..1280 x 0..720) and 11 Box
@@ -2105,7 +2132,7 @@ namespace {
  * @return void
  */
 void fixEffects2d() {
-    bool enable = yml.masterEnable && yml.hud && engine.displaySize != nullptr;
+    bool enable = yml.masterEnable && engine.displaySize != nullptr;
     if (!enable) {
         return;
     }
@@ -2152,11 +2179,11 @@ void fixEffects2d() {
             uintptr_t context = *reinterpret_cast<uintptr_t*>(ctx.esi + 0x24);
             uintptr_t contextScreen = context != 0 ? *reinterpret_cast<uintptr_t*>(context + 0x9C) : 0;
             uintptr_t contextEnv = context != 0 ? *reinterpret_cast<uintptr_t*>(context + 0x94) : 0;
-            if (!centredMap(contextScreen, contextEnv)) {
+            if (!scaledMap(contextScreen, contextEnv)) {
                 return;
             }
             uintptr_t drawScreen = *reinterpret_cast<uintptr_t*>(ctx.ebx + 0x5C);
-            if (!centredMap(drawScreen, ctx.ebx)) {
+            if (!scaledMap(drawScreen, ctx.ebx)) {
                 return;   // drawn through a screen without the centered map: no shift
             }
             if (texFrame(ctx.esi) == TexFrame::Box) {
@@ -2177,7 +2204,7 @@ void fixEffects2d() {
             // EBX = the TexScreen; ESI = this corner's flags: [esi-4] X anchor index, [esi] x as a fraction,
             // [esi+8] y as a fraction. Two x87 values are live here: SSE arithmetic only, no calls returning in ST(0).
             uintptr_t scr = *reinterpret_cast<uintptr_t*>(ctx.esp + 0x6C);   // [[ebx+0x24]+0x9C]
-            if (!centredMap(scr, *reinterpret_cast<uintptr_t*>(*reinterpret_cast<uintptr_t*>(ctx.ebx + 0x24) + 0x94))) {
+            if (!scaledMap(scr, *reinterpret_cast<uintptr_t*>(*reinterpret_cast<uintptr_t*>(ctx.ebx + 0x24) + 0x94))) {
                 return;
             }
             f32 s = *reinterpret_cast<f32*>(scr + 0x88);
@@ -2234,7 +2261,7 @@ void fixEffects2d() {
         [](SafetyHookContext& ctx) {
             uintptr_t context = *reinterpret_cast<uintptr_t*>(ctx.esi + 0x24);
             uintptr_t scr = context != 0 ? *reinterpret_cast<uintptr_t*>(context + 0x9C) : 0;
-            if (!centredMap(scr, context != 0 ? *reinterpret_cast<uintptr_t*>(context + 0x94) : 0)) {
+            if (!scaledMap(scr, context != 0 ? *reinterpret_cast<uintptr_t*>(context + 0x94) : 0)) {
                 return;
             }
             *reinterpret_cast<f32*>(ctx.esp + 0x18) /= *reinterpret_cast<f32*>(scr + 0x88);
@@ -2264,7 +2291,7 @@ void fixEffects2d() {
             uintptr_t context = *reinterpret_cast<uintptr_t*>(self + 0x24);
             uintptr_t contextScreen = context != 0 ? *reinterpret_cast<uintptr_t*>(context + 0x9C) : 0;
             uintptr_t scr = contextScreen != 0 ? contextScreen : screenB();
-            if (!centredMap(scr, context != 0 ? *reinterpret_cast<uintptr_t*>(context + 0x94) : 0)) {
+            if (!scaledMap(scr, context != 0 ? *reinterpret_cast<uintptr_t*>(context + 0x94) : 0)) {
                 return;
             }
             f32 s = *reinterpret_cast<f32*>(scr + 0x88);
@@ -2325,7 +2352,7 @@ void fixEffects2d() {
             }
             uintptr_t context = *reinterpret_cast<uintptr_t*>(ctx.edi + 0x24);
             uintptr_t scr = context != 0 ? *reinterpret_cast<uintptr_t*>(context + 0x9C) : 0;
-            if (!centredMap(scr, context != 0 ? *reinterpret_cast<uintptr_t*>(context + 0x94) : 0)) {
+            if (!scaledMap(scr, context != 0 ? *reinterpret_cast<uintptr_t*>(context + 0x94) : 0)) {
                 return;
             }
             u32 xi = *reinterpret_cast<u32*>(ctx.edx + 0x04);
@@ -2352,7 +2379,7 @@ void fixEffects2d() {
     Utils::injectHook(true, module, flareElements,
         [](SafetyHookContext& ctx) {
             uintptr_t scr = *reinterpret_cast<uintptr_t*>(ctx.esp + 0x48);
-            if (!centredMap(scr, 0)) {   // lens flares: no env at hand
+            if (!scaledMap(scr, 0)) {   // lens flares: no env at hand
                 return;
             }
             f32 s = *reinterpret_cast<f32*>(scr + 0x88);
@@ -2385,7 +2412,7 @@ void fixEffects2d() {
         [](SafetyHookContext& ctx) {
             // One x87 value is live here: SSE arithmetic only.
             uintptr_t scr = *reinterpret_cast<uintptr_t*>(ctx.esp + 0x50);
-            if (!centredMap(scr, 0)) {   // lens flares: no env at hand
+            if (!scaledMap(scr, 0)) {   // lens flares: no env at hand
                 return;
             }
             f32 s = *reinterpret_cast<f32*>(scr + 0x88);
@@ -2408,7 +2435,7 @@ void fixEffects2d() {
     Utils::injectHook(true, module, flareFade,
         [](SafetyHookContext& ctx) {
             uintptr_t scr = *reinterpret_cast<uintptr_t*>(ctx.esp + 0x48);
-            if (!centredMap(scr, 0)) {   // lens flares: no env at hand
+            if (!scaledMap(scr, 0)) {   // lens flares: no env at hand
                 return;
             }
             f32 height = *reinterpret_cast<f32*>(scr + 0x9C) - *reinterpret_cast<f32*>(scr + 0x94);
