@@ -17,6 +17,8 @@ Adds support for ultrawide resolutions and additional features.
 - Sharper picture: removes a slight blur the game puts over everything, text included
 - Textures are as sharp on Intel Arc and newer Intel graphics, and with DXVK, as on NVIDIA cards
   - Without the mod they are softer there, and the striped curtain at the edge of the battlefield is missing
+- Ink outlines are thicker at high resolutions, and their pencil grain is as large as at 1280x720
+- The grain of the watercolor paper is as large at every resolution as at 1280x720
 - Pencil strokes in shadows are no longer stretched sideways on ultrawide screens
 - Clearer ground at a flat angle, most of all on paved streets
 - No bright line at the bottom edge of the Objectives screen
@@ -25,8 +27,6 @@ Adds support for ultrawide resolutions and additional features.
 - Units evade shots at every resolution, not only at 1280x720
 - Units that evade have as much time to get out of the way at every frame rate as at 30 FPS
   - Without the mod, the first bullet often still hits them above 30 FPS
-- Ink outlines are thicker at high resolutions, and their pencil grain is as large as at 1280x720
-- The grain of the watercolor paper is as large at every resolution as at 1280x720
 - Shots spread as widely at every resolution as at 1280x720
   - Weapons are therefore less accurate at high resolutions than without the mod
 - Very small aim movements no longer go right or up whatever the direction
@@ -54,6 +54,9 @@ Adds support for ultrawide resolutions and additional features.
   - Without the mod the keys can stay on screen
 - Moving or clicking the mouse shows the keys again after you used a controller
 - Movies follow the volume settings: the higher one of music and effects counts
+- The sound moves along when you switch the output device in Windows or plug in headphones
+  - Needs Windows 10 or later, stereo output, and the default output device in the game's launcher
+  - Needs an output device when the game starts
 - PlayStation button prompts for DualShock 4 and DualSense
   - Turn Steam Input off and set up the controller in the game's launcher
   - Share, Options, L3 and R3 still show as numbers

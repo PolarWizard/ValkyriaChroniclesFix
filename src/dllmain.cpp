@@ -77,6 +77,7 @@ namespace Gdiplus {
 #include "save_backup.hpp"
 #include "menus_sound.hpp"
 #include "battle_options.hpp"
+#include "sound_device.hpp"
 
 // Version string
 constexpr std::string VERSION = "2.1.1";
@@ -4008,6 +4009,7 @@ BOOL APIENTRY DllMain(
                 fixMovieVolume();
                 setVoiceVolume(yml.voiceVolume);
                 BattleOptions::install(module, yml.battle);
+                followSoundDevice();
                 FixedStep::blendEnemyRanges = yml.battle.showEnemyRanges;
                 FixedStep::install(yml.enemyTurnSpeed, engine.pads, engine.activePad, yml.hideHudKey);
             }
