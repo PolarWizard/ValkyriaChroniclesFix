@@ -139,3 +139,66 @@ void addMenuWheel() {
         }
     );
 }
+
+/**
+ * @brief Plays movies as loud as the higher of the two volume settings, for music and for effects.
+ *
+ * @details
+ * Movies always played at full volume. The help text of both settings says so and stays: it comes from the game's files.
+ *
+ * How was this found?
+ * `FUN_005ebb20` updates the movie player. At `0x005ebbc7` ESI is the player and `+0x30` its handle of the movie library. A
+ * movie has up to three sound tracks of two channels each. Their handle is at `+0x58c` of the movie, attached by
+ * `FUN_00726af0`, and `FUN_00726a00` sets the volume of all three, which it keeps from `+0x1f4` on. A movie without tracks
+ * plays through the handle that `FUN_00729930` returns. `FUN_007935a0` sets the volume of one of those, as the game does for
+ * music and voices, and keeps it at `+0x40`. Volumes are in 1/10 dB, and the game uses -960 as silence.
+ * `0x00580588` loads the two settings, 0 to 100.
+ *
+ * Why it works:
+ * The volume is compared in every update, so it is right as soon as the movie has a sound. With one setting at 100 it is
+ * 0 dB, as before. With only the music off, the voices in a movie can still be heard.
+ *
+ * @return void
+ */
+void fixMovieVolume() {
+    using SetVolumeFn = void(__cdecl*)(uintptr_t sound, i32 volume);
+    static i32* music = nullptr;
+    static i32* effects = nullptr;
+    static uintptr_t (__cdecl* soundOf)(uintptr_t movie) = nullptr;
+    static SetVolumeFn setVolume = nullptr;
+    static SetVolumeFn setTrackVolumes = nullptr;
+    auto scan = [](std::string signature) { return Utils::patternScan(module.address, signature); };
+    std::string settings = "DB 05 ?? ?? ?? ??    DD 05 ?? ?? ?? ??    89 4D DC    89 75 F0    DC F9    8B CE    33 D2    D9 C9    "
+                           "D9 9B 78 ED 01 00    DA 3D";
+    music = findOperand<i32>(settings, 0x02);
+    effects = findOperand<i32>(settings, 0x22);
+    soundOf = reinterpret_cast<decltype(soundOf)>(scan(
+        "8B 4C 24 04    51    E8 ?? ?? ?? ??    83 C4 04    83 F8 01    74 10    68 ?? ?? ?? ??    E8 ?? ?? ?? ??    83 C4 04    "
+        "33 C0    C3    89 4C 24 04    E9"));
+    setVolume = reinterpret_cast<SetVolumeFn>(scan(
+        "56    E8 ?? ?? ?? ??    8B 44 24 0C    8B 74 24 08    50    E8 ?? ?? ?? ??    83 C4 04    5E    E9"));
+    setTrackVolumes = reinterpret_cast<SetVolumeFn>(scan(
+        "53    8B 5C 24 08    56    57    8B 7C 24 14    33 F6    8D 49 00    57    56    53    E8"));
+    Utils::SignatureHook hook {
+        .tag = __func__,
+        .signature = "83 C4 04    89 86 A8 00 00 00    83 F8 02    7C 07    81 4E 08 00 00 00 20",
+        .offset = 0
+    };
+    bool found = music != nullptr && soundOf != nullptr && setVolume != nullptr && setTrackVolumes != nullptr;
+    Utils::injectHook(found, module, hook,
+        [](SafetyHookContext& ctx) {
+            const uintptr_t movie = field<uintptr_t>(ctx.esi, 0x30);
+            if (movie == 0) {
+                return;
+            }
+            const i32 percent = (std::max)(*music, *effects);
+            const i32 volume = percent > 0 ? (std::max)(std::lround(200.0 * std::log10(percent / 100.0)), -960L) : -960;
+            if (uintptr_t tracks = field<uintptr_t>(movie, 0x58c); tracks != 0 && field<i32>(tracks, 0x1f4) != volume) {
+                setTrackVolumes(tracks, volume);
+            }
+            if (uintptr_t sound = soundOf(movie); sound != 0 && field<i16>(sound, 0x40) != volume) {
+                setVolume(sound, volume);
+            }
+        }
+    );
+}

@@ -33,3 +33,4 @@
 #include "utils.hpp"
 
 void addMenuWheel();
+void fixMovieVolume();

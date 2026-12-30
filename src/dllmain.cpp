@@ -3865,6 +3865,7 @@ BOOL APIENTRY DllMain(
             installSaveBackups();
             if (yml.masterEnable) {
                 addMenuWheel();
+                fixMovieVolume();
                 FixedStep::install(yml.enemyTurnSpeed, engine.pads, engine.activePad);
             }
         }
