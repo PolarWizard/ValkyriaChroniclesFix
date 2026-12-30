@@ -474,6 +474,11 @@ namespace FixedStep
      * The game shows the buttons of the device used last, whose id is at `[0x01b84720]`. Keys and controllers set it
      * (`0x00823ef2` for the keys), but the mouse does not, so the buttons of a controller stayed. [`mouseUsed`] sets it too.
      *
+     * When a stick or the keys go straight to the opposite direction, `FUN_00570ac0` keeps the old direction for two
+     * updates, so that a stick that swings back does not turn the soldier. At `0x00570c66` ECX is the sample before the last
+     * one, which it compares with, and EDI the last one. There are no others. With the last one it is one step, which is as
+     * long as two updates at 60 FPS.
+     *
      * The window procedure keeps whether the window has the focus at `0x0097d148`. The game still makes three steps after it
      * has lost it, so [`ignoreOtherWindows`] sees every change.
      *
@@ -571,6 +576,9 @@ namespace FixedStep
                 }
                 devices.x = devices.y = devices.wheel = 0;
                 devices.wheelReads = 0;
+            });
+            hook(find("8B CA    C1 E1 04    03 CF    D9 01    D9 C1    DA E9") + 0x07, [](SafetyHookContext& ctx) {
+                ctx.ecx = ctx.edi;
             });
             hook(find("D9 9E E8 00 00 00    D9 86 E8 00 00 00    DD 05") + 0x06, [](SafetyHookContext& ctx) {
                 f32 before = field<f32>(ctx.ebp - 0x0c, 0);
