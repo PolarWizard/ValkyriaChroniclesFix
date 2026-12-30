@@ -1232,6 +1232,63 @@ void fixEvasionTiming() {
 }
 
 /**
+ * @brief Ends the move of an enemy tank that has stood still for 15 seconds, so that the enemy turn goes on.
+ *
+ * @details
+ * `FUN_004d1170` moves enemy tanks. It waits without a limit until the tank lies still before it turns and at the end,
+ * while it turns, and while it drives against something it cannot climb. A tank that never gets out of there holds up the
+ * enemy turn for ever.
+ *
+ * How was this found?
+ * The step of the move is at `[state+0x130]`: 1 waits for ten updates in which the tank lies still (`[unit+0xae8]`), 2
+ * turns, 4 drives, 5 waits for the same ten updates and 6 is the end. Holding `[unit+0xae8]` at 0 stops the turn for good.
+ * Steps 7 and 8 belong to a vehicle that has a limit of its own.
+ *
+ * Why it works:
+ * All steps pass the hook once per update, right before the function tests for the end. The hook writes what the game
+ * does when a tank has no way to its target (`0x004d12be`), and the ten updates. The order that started the move takes any
+ * end of it as done and never asks whether the tank has arrived. In normal turns no tank stood still for longer than 3
+ * seconds.
+ *
+ * @return void
+ */
+void fixStuckEnemyTank() {
+    Utils::SignatureHook hook {
+        .tag = __func__,
+        .signature = "83 BE 30 01 00 00 05    75 28",
+        .offset = 0
+    };
+    // The time step, in 1/60 s. See `fixEvasionTiming`.
+    static const f32* timeStep = resolveOperand<f32>("D9 87 48 01 00 00    D8 25 ?? ?? ?? ??    D9 9F 48 01 00 00", 0x08);
+    Utils::injectHook(yml.masterEnable && timeStep != nullptr, module, hook,
+        [](SafetyHookContext& ctx) {
+            static uintptr_t lastState = 0;
+            static f32 lastX = 0.0f, lastZ = 0.0f, still = 0.0f;
+            uintptr_t state = ctx.esi;
+            uintptr_t unit = *reinterpret_cast<uintptr_t*>(state + 0x118);
+            i32& step = *reinterpret_cast<i32*>(state + 0x130);
+            f32 x = *reinterpret_cast<f32*>(unit + 0xf0);
+            f32 z = *reinterpret_cast<f32*>(unit + 0xf8);
+            if (state != lastState || step == 0 || step > 5 || std::fabs(x - lastX) > 3.0f || std::fabs(z - lastZ) > 3.0f) {
+                lastState = state;
+                lastX = x;
+                lastZ = z;
+                still = 0.0f;
+                return;
+            }
+            still += *timeStep;
+            if (still >= 15.0f * 60.0f) {
+                spdlog::info("fixStuckEnemyTank : ended the move of a tank that stood still (step {})", step);
+                *reinterpret_cast<i32*>(state + 0x138) = 1;
+                step = 5;
+                *reinterpret_cast<u32*>(unit + 0xae8) = 10;
+                still = 0.0f;
+            }
+        }
+    );
+}
+
+/**
  * @brief Spreads shots as widely at every resolution as at 1280x720.
  *
  * @details
@@ -3775,6 +3832,7 @@ BOOL APIENTRY DllMain(
             fixHudMarkers();
             fixEvasion();
             fixEvasionTiming();
+            fixStuckEnemyTank();
             fixShotSpread();
             fixLadders();
             fixMarmotaRamp();

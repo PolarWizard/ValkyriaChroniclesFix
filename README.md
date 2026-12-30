@@ -46,6 +46,7 @@ Adds support for ultrawide resolutions and additional features.
   - Without the mod they can stay silent, and the next unit may never start its turn
 - Enemy turns run three times as fast while you hold RB, E or the right mouse button
   - Voices and talks keep their speed. `enemyTurnSpeed` in the yml changes it
+- An enemy tank that gets stuck no longer holds up the enemy turn forever
 - PlayStation button prompts for DualShock 4 and DualSense
   - Turn Steam Input off and set up the controller in the game's launcher
   - Share, Options, L3 and R3 still show as numbers
