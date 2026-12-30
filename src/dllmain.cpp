@@ -76,7 +76,7 @@ namespace Gdiplus {
 #include "fixed_step.hpp"
 
 // Version string
-constexpr std::string VERSION = "2.1.0";
+constexpr std::string VERSION = "2.1.1";
 
 // .yml to struct
 typedef struct resolution_t {
