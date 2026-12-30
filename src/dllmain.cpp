@@ -1596,6 +1596,60 @@ void fixAimWithBoth() {
 }
 
 /**
+ * @brief Lets the mouse turn the view from cover.
+ *
+ * @details
+ * While L2, R2, F1 or F2 is held behind cover, only the right stick and its keys moved the view. They also stopped short of
+ * its limits.
+ *
+ * How was this found?
+ * `FUN_004e9410` updates this view. `FUN_005710c0` gives it the right stick, side and height, at `[esp+0x30]`. The normal
+ * camera (`FUN_0044d2a0`) adds the mouse to that (`0x0198a38c` and `0x0198a390`), this one did not. The angles are at
+ * `+0x278` and `+0x27c`, their limits at `+0x280` and `+0x284`. A step that would pass a limit was dropped.
+ *
+ * Why it works:
+ * The first hook adds the mouse as the normal camera does, so it turns both by the same angle. The other two have the new
+ * angle in ECX and stop it at its limit. The x87 registers are in use there.
+ *
+ * @return void
+ */
+void fixCoverView() {
+    static f32* mouse = nullptr;
+    Utils::SignatureHook mouseHook {
+        .tag = "fixCoverView (mouse)",
+        .signature = "8D 44 24 34    E8 ?? ?? ?? ??    E8 ?? ?? ?? ??    85 C0    74 17    8D B7 80 00 00 00",
+        .offset = 0x09
+    };
+    Utils::SignatureHook sideHook {
+        .tag = "fixCoverView (side)",
+        .signature = "8B 8F 78 02 00 00    03 C8    89 4C 24 14    DB 44 24 14",
+        .offset = 0x08
+    };
+    Utils::SignatureHook heightHook {
+        .tag = "fixCoverView (height)",
+        .signature = "8B 8F 7C 02 00 00    03 C8    89 4C 24 18    DB 44 24 18",
+        .offset = 0x08
+    };
+    constexpr auto limit = [](uintptr_t& angle, i32 end) {
+        angle = std::clamp(static_cast<i32>(angle), -end, end);
+    };
+    if (yml.masterEnable) {
+        // `FUN_00570ac0` stores it: `fld [eax+0x30]; pop edi; fstp [mouse]`.
+        mouse = resolveOperand<f32>("D9 40 30    5F    D9 1D ?? ?? ?? ??    5E    D9 40 34", 0x06);
+    }
+    Utils::injectHook(mouse != nullptr, module, mouseHook,
+        [](SafetyHookContext& ctx) {
+            *reinterpret_cast<f32*>(ctx.esp + 0x30) += mouse[0];
+            *reinterpret_cast<f32*>(ctx.esp + 0x34) += mouse[1];
+        }
+    );
+    Utils::injectHook(yml.masterEnable, module, sideHook,
+        [](SafetyHookContext& ctx) { limit(ctx.ecx, *reinterpret_cast<i32*>(ctx.edi + 0x280)); });
+    Utils::injectHook(yml.masterEnable, module, heightHook,
+        [](SafetyHookContext& ctx) { limit(ctx.ecx, *reinterpret_cast<i32*>(ctx.edi + 0x284)); });
+}
+
+/**
  * @brief Keeps the command mode eye marks where a 16:9 screen puts them.
  *
  * @details
@@ -4260,6 +4314,7 @@ BOOL APIENTRY DllMain(
             fixMarmotaRamp();
             fixTankMouse();
             fixAimWithBoth();
+            fixCoverView();
             fixEyeMarks();
             fixHudModels();
             fixRadar();

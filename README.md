@@ -32,6 +32,7 @@ Adds support for ultrawide resolutions and additional features.
   - Weapons are therefore less accurate at high resolutions than without the mod
 - Very small aim movements no longer go right or up whatever the direction
 - The mouse and a held direction key or the left stick aim together. Without the mod they can cancel each other out
+- The mouse turns the view from cover (F1 or F2 held, L2 or R2 on a controller)
 - Soldiers no longer fall through the ground at the end of some ladders
 - Soldiers get up the fallen plate on Marmota's End at every frame rate
   - Without the mod they stop halfway, as if at an invisible wall. The higher the frame rate, the harder it is to get past
