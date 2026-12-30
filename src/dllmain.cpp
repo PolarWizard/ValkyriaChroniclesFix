@@ -1483,7 +1483,7 @@ void fixHudModels() {
  *
  * Why it works:
  * Raising the Z extent to `[esi+0xe8] * 9 / 16` before it is read gives exactly the 16:9 margin. The X margin
- * is left as is: the wider screen shows more past the left and right map edges at the scroll limits.
+ * is left as is, `fixCommandMapEdges` keeps a wider view on the map.
  *
  * @return void
  */
@@ -1502,6 +1502,112 @@ void fixCommandCursor() {
             f32 extentX = *reinterpret_cast<f32*>(ctx.esi + 0xE8);
             f32& extentZ = *reinterpret_cast<f32*>(ctx.esi + 0xEC);
             extentZ = (std::max)(extentZ, extentX * 9.0f / 16.0f);
+        }
+    );
+}
+
+/**
+ * @brief Keeps the edge of the drawn command map out of an ultrawide view.
+ *
+ * @details
+ * The drawn map (`vm???_opr.hmd`) is a flat model that ends a little outside of what a 16:9 screen can show. A wider
+ * view reaches past its left or right edge, where only bare paper and a few trees are drawn. The unmodified game never
+ * gets there, it draws 16:9 with black bars.
+ *
+ * The camera now stops where the edge of the map meets the edge of the screen. The cursor keeps its own, unchanged
+ * limits and moves away from the middle of the screen instead. Some maps are narrower than a 32:9 view. The camera then
+ * stays over their middle, with the same strip of paper on both sides. On some of them even the ground ends there and the
+ * screen stayed black, so the screen is cleared to the color of the paper while the camera is high above the ground: on
+ * the map, and on the way between the map and a unit.
+ *
+ * The unit list covers the left part of the screen, and picking a unit in it moves the cursor there. While the list is
+ * open, the camera therefore goes past the edge of the map as far as it takes to keep the cursor to the right of the list.
+ *
+ * How was this found?
+ * `FUN_0044d4d0` (SlgCameraSystem, mode 3 at `+0x38c` is the command map) picks the point to look at: the cursor,
+ * limited by `FUN_00513210`, or a unit while the enemy moves. The hook sits where these paths meet, x is at `[ebp-0x40]`.
+ * The interface manager holds the map's draw object at `+0x108`, that one its model data at `+0xa4`. The model has a
+ * single node, with its place at `+0x1c` and its box, 8 corners, at `+0x1c` of the node itself.
+ * The manager is also the root of the windows: `+0x20` is the first child, `+0x1c` the next one with the same parent,
+ * `+0x50` the number. Window 4 (SlgInterfacePhase) holds one SlgInterfaceForce for each side, 5 and 6, and `+0x90` of
+ * that is its unit list, 0 when closed. The cursor keeps a stack of places from `+0x100` on, the top is at `+0x1c0`.
+ * `FUN_005cce80` sets the clear color, `+0xa4` of the renderer, to black before every frame. The height of the camera is
+ * at `+0x64` of the camera object at `+0x90` of SlgCameraSystem: 2800 on the map, below 100 at a unit.
+ *
+ * Why it works:
+ * The camera looks straight down and no map is turned, so half the view is `extentX / 2 * W / H` wide, with the X extent
+ * `[cursor+0xe8]` that `fixCommandCursor` describes. The edges lie up to 33 below the point looked at, 2800 below the
+ * camera, and the camera leans by 1 degree. Together that shows at most 1.4 % more, hence the factor.
+ *
+ * The list ends 187 left of the middle of a 1280x720 screen. The cursor stays within 130, so the unit's icon is clear of it.
+ *
+ * @return void
+ */
+void fixCommandMapEdges() {
+    Utils::SignatureHook hook {
+        .tag = __func__,
+        .signature = "83 BE A4 03 00 00 01    7C ??    D9 86 60 01 00 00",
+        .offset = 0
+    };
+    // Right after `mov dword ptr [eax+0xa4], 0xff000000`, eax is the renderer.
+    Utils::SignatureHook clearHook {
+        .tag = "fixCommandMapEdges (clear)",
+        .signature = "C7 80 A4 00 00 00 00 00 00 FF    75 04    33 F6    EB 07",
+        .offset = 0x0A
+    };
+    static uintptr_t* battleCamera = resolveOperand<uintptr_t>("89 3D ?? ?? ?? ??    D9 97 70 05 00 00", 0x02);
+    static uintptr_t* commandCursor = resolveOperand<uintptr_t>("8B 0D ?? ?? ?? ??    83 FA 02    75 19    8B 15", 0x02);
+    static uintptr_t* interfaceManager = resolveOperand<uintptr_t>(
+        "A1 ?? ?? ?? ??    89 77 64    3B C3    74 06    89 B0 08 01 00 00", 0x01);
+    bool enable = yml.masterEnable && battleCamera != nullptr && commandCursor != nullptr && interfaceManager != nullptr;
+    Utils::injectHook(enable, module, hook,
+        [](SafetyHookContext& ctx) {
+            if (!screen.ultrawide || *commandCursor == 0 || *reinterpret_cast<i32*>(ctx.esi + 0x38C) != 3) {
+                return;
+            }
+            // Manager, draw object, model data, node list. Each is 0 until the map is loaded.
+            uintptr_t map = *interfaceManager;
+            for (uintptr_t offset : { 0x108, 0xA4, 0x54 }) {
+                map = map != 0 ? *reinterpret_cast<uintptr_t*>(map + offset) : 0;
+            }
+            if (map == 0) {
+                return;
+            }
+            f32 place = **reinterpret_cast<f32**>(map + 0x1C);
+            f32* corners = *reinterpret_cast<f32**>(*reinterpret_cast<uintptr_t*>(map + 0x14) + 0x1C);
+            f32 left = corners[0];
+            f32 right = corners[0];
+            for (i32 i = 1; i < 8; i++) {
+                left = (std::min)(left, corners[i * 4]);
+                right = (std::max)(right, corners[i * 4]);
+            }
+            f32 halfView = *reinterpret_cast<f32*>(*commandCursor + 0xE8) * 0.5f * screen.width / screen.height * 1.015f;
+            f32 lowest = place + left + halfView;
+            f32 highest = place + right - halfView;
+            f32& x = *reinterpret_cast<f32*>(ctx.ebp - 0x40);
+            x = lowest < highest ? std::clamp(x, lowest, highest) : (lowest + highest) * 0.5f;
+
+            uintptr_t phase = *reinterpret_cast<uintptr_t*>(*interfaceManager + 0x20);
+            while (phase != 0 && *reinterpret_cast<i32*>(phase + 0x50) != 4) {
+                phase = *reinterpret_cast<uintptr_t*>(phase + 0x1C);
+            }
+            uintptr_t side = phase != 0 ? *reinterpret_cast<uintptr_t*>(phase + 0x20) : 0;
+            for (; side != 0; side = *reinterpret_cast<uintptr_t*>(side + 0x1C)) {
+                i32 number = *reinterpret_cast<i32*>(side + 0x50);
+                if ((number == 5 || number == 6) && *reinterpret_cast<uintptr_t*>(side + 0x90) != 0) {
+                    i32 top = *reinterpret_cast<i32*>(*commandCursor + 0x1C0);
+                    f32 cursorX = *reinterpret_cast<f32*>(*commandCursor + 0x100 + top * 0x10);
+                    x = (std::min)(x, cursorX + *reinterpret_cast<f32*>(*commandCursor + 0xE8) * 130.0f / 720.0f);
+                }
+            }
+        }
+    );
+    Utils::injectHook(enable, module, clearHook,
+        [](SafetyHookContext& ctx) {
+            uintptr_t camera = screen.ultrawide && *battleCamera != 0 ? *reinterpret_cast<uintptr_t*>(*battleCamera + 0x90) : 0;
+            if (camera != 0 && *reinterpret_cast<f32*>(camera + 0x64) > 1000.0f) {
+                *reinterpret_cast<u32*>(ctx.eax + 0xA4) = 0xFFBFB8AB;    // The paper grain drawn over it brightens it to the paper
+            }
         }
     );
 }
@@ -3438,6 +3544,7 @@ BOOL APIENTRY DllMain(
             fixSaveLoad();
             fixGrassCulling();
             fixCommandCursor();
+            fixCommandMapEdges();
             fixCommandSelection();
             fixMovieBars();
             fixBookPageMesh();

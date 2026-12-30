@@ -31,6 +31,8 @@ Adds support for ultrawide resolutions and additional features.
 - Moving the mouse no longer steers or drives your tank
   - Without the mod it pulls a driving tank to one side, and moves a standing one, which uses up action points
 - The command map cursor selects units as easily at high resolutions as at 1280x720
+- The command map no longer scrolls past the edge of the drawn map on ultrawide screens
+  - At 32:9, small maps have a lighter strip on both sides
 - No long freeze when the book opens, or when a dialogue or a potential's cut-in starts
   - Only in a window or borderless
 - Play time in the save list is right at every frame rate
