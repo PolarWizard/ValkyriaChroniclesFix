@@ -68,6 +68,9 @@ namespace FixedStep
     /// Reads the buttons between two steps, so that a step sees what was pressed and released again before it.
     void sampleInput();
 
+    /// Whether F1 to F12 (`number` 1 to 12) is down now, also while another window has the focus. The game does not draw then.
+    bool isFunctionKeyDown(i32 number);
+
     /// Makes what starts in a shortened step run at its speed in full ones. Throws if any part of it is not found.
     void fixStoredSteps();
 
@@ -113,6 +116,7 @@ namespace FixedStep
      * @param enemyTurnSpeed How many times as fast enemy turns run while the player holds the button for it.
      * @param pads The game's virtual pads, null if they were not found.
      * @param activePad Which of them the player uses.
+     * @param hideHudKey 1 to 12: frames are drawn without the HUD while F1 to F12 is held in a battle. 0: always with it.
      */
-    void install(i32 enemyTurnSpeed, uintptr_t* pads, u32* activePad);
+    void install(i32 enemyTurnSpeed, uintptr_t* pads, u32* activePad, i32 hideHudKey);
 }

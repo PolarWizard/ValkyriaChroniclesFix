@@ -34,6 +34,7 @@
 #include <format>
 #include <ranges>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 #include "fixed_step.hpp"
@@ -51,6 +52,7 @@ namespace FixedStep
 
         std::vector<SafetyHookMid> hooks;
         SafetyHookInline renderHook;
+        i32 hideHudKey = 0;     ///< F1 to F12 as 1 to 12, 0 for none.
 
         /// The game's own objects and functions, found by [`install`].
         struct Game {
@@ -65,6 +67,9 @@ namespace FixedStep
             uintptr_t* battleSystem = nullptr;      ///< `0x01b834d4`: its state is at +0xec.
             i32 (__cdecl* isEnemyPhase)() = nullptr;    ///< `FUN_005cb070`: the computer plays its turn. Needs a battle.
             i32 (__cdecl* isInEvent)() = nullptr;   ///< `FUN_0043c970`: a scripted scene or talk runs.
+            uintptr_t* sceneServer = nullptr;       ///< `0x0198a33c`: `ShEnvServer`, the HUD's layer is at `+0x84`.
+            uintptr_t* battleSwitches = nullptr;    ///< `0x01b8340c`: the debug switches of a battle, 0 outside of battles.
+            uintptr_t* scene = nullptr;             ///< `0x01994458`: the 3D view, drawn on the screen unless `+0x3cc` is 0.
             uintptr_t* fade = nullptr;              ///< `0x01a3ba74`: `VlSimpleFade`, the fade of the whole screen.
             std::array<f32*, 2> timeSteps{};        ///< `0x01a7c5ac` and `0x01a79cdc`.
             uintptr_t app = 0;                      ///< The main loop's application object.
@@ -372,6 +377,28 @@ namespace FixedStep
             ctx.eip = game.limiterEnd;
         }
 
+        /**
+         * @brief Turns the draw lists into Direct3D calls, without the HUD while `hideHudKey` is held in a battle.
+         *
+         * @details
+         * `FUN_0056bba0` skips a layer whose field `+0x244` is 0. The game hides the HUD's layer with it too, in
+         * `FUN_006336a0`. Here it is 0 only while a frame is drawn, so the game does not notice.
+         * The book, story scenes, videos and talks in a battle are in that layer as a whole, and without it the screen is
+         * black. So the key does nothing outside of battles, nor while `FUN_005d18b0` leaves the 3D view out for a talk.
+         */
+        void drawLists() {
+            bool hide = hideHudKey != 0 && *game.battleSwitches != 0 && *game.scene != 0 && field<u32>(*game.scene, 0x3cc) != 0 &&
+                isFunctionKeyDown(hideHudKey);
+            uintptr_t hud = hide ? field<uintptr_t>(*game.sceneServer, 0x84) : 0;
+            if (hud == 0) {
+                renderHook.unsafe_call<void>();
+                return;
+            }
+            u32 shown = std::exchange(field<u32>(hud, 0x244), 0);
+            renderHook.unsafe_call<void>();
+            field<u32>(hud, 0x244) = shown;
+        }
+
         /// Draws the lists once, as they are at `clock.frameDue`.
         void drawFrame() {
             f32 step = *game.timeSteps[0];  // of the running step, which can be a shorter one
@@ -387,7 +414,7 @@ namespace FixedStep
             for (const Channel* channel : channels) {
                 channel->open(alpha, cameraCut);
             }
-            renderHook.unsafe_call<void>();
+            drawLists();
             for (const Channel* channel : channels | std::views::reverse) {
                 channel->close();
             }
@@ -495,7 +522,8 @@ namespace FixedStep
      * nothing waits. Before and after, some steps on a black screen only count up to the next stage. They are shorter, see
      * [`shortestStep`]. The fade is found in the update of `VlSimpleMovie` (`0x00607599`): its colour is at `+0x94`.
      */
-    void install(i32 enemyTurnSpeed, uintptr_t* pads, u32* activePad) {
+    void install(i32 enemyTurnSpeed, uintptr_t* pads, u32* activePad, i32 hideHudKey) {
+        FixedStep::hideHudKey = hideHudKey;
         auto operand = []<typename T>(T*& pointer, uintptr_t address) { pointer = *reinterpret_cast<T**>(address); };
         try {
             uintptr_t limiter = find("3B 44 24 18    73 21    8B 54 24 14    2B D0    6B D2 7D");
@@ -509,6 +537,11 @@ namespace FixedStep
             uintptr_t end = find("51    E8 ?? ?? ?? ??    E8 ?? ?? ?? ??    83 3D ?? ?? ?? ?? 00    C7 05 ?? ?? ?? ?? 00 00 00 00");
             // The second call empties the lists: `push ebx; push edi; mov edi, [canvasList]`.
             uintptr_t emptyLists = Utils::resolveRelative(end + 0x06, 1, 5);
+            operand(game.sceneServer, render + 0x03);
+            if (hideHudKey != 0) {
+                operand(game.battleSwitches, find("8B 3D ?? ?? ?? ??    85 C0    74 35    8B 4C 24 1C    8B 11    D9 42 08") + 0x02);
+                operand(game.scene, find("A1 ?? ?? ?? ??    85 C0    74 0D    83 B8 CC 03 00 00 00") + 0x01);
+            }
             game.limiterEnd = limiter + 0x3e;
             game.presentEnd = present + 0x09;
             game.flipEnd = flip + 0x10;

@@ -288,6 +288,13 @@ namespace FixedStep
         }
     }
 
+    bool isFunctionKeyDown(i32 number) {
+        constexpr std::array<u8, 12> codes { DIK_F1, DIK_F2, DIK_F3, DIK_F4, DIK_F5, DIK_F6, DIK_F7, DIK_F8, DIK_F9, DIK_F10, DIK_F11, DIK_F12 };
+        auto* keyboard = devices.server != 0 ? field<IDirectInputDevice8A*>(devices.server, 0x2504) : nullptr;
+        u8 keys[256];
+        return keyboard != nullptr && SUCCEEDED(keyboard->GetDeviceState(sizeof(keys), keys)) && (keys[codes[number - 1]] & 0x80) != 0;
+    }
+
     /**
      * @brief Makes turning, aiming, the scope's zoom and the map cursor as fast as they are at 60 FPS, and keeps presses
      * that are shorter than a step.

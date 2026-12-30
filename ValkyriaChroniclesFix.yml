@@ -34,3 +34,9 @@ enemyTurnSpeed: 3
 # Volume of the voices in talks and battles in percent, 0 to 100. 100 is the original volume.
 # Voices in movies follow the volume settings in the game's options instead.
 voiceVolume: 100
+
+# Hides the HUD in battles for as long as this key is held, for clean pictures: F1 to F12, or none.
+# F5, F6, F7 and F9 are free. By default the game uses F1 to F3 and F8, and Steam takes screenshots with F12.
+# Menus, subtitles and black fades disappear too while the key is held.
+# In the book, in story scenes and while characters talk, the key does nothing.
+hideHudKey: none

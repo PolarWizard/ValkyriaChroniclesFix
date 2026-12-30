@@ -97,6 +97,7 @@ typedef struct yml_t {
     bool saveBackups;
     i32 enemyTurnSpeed;
     i32 voiceVolume;
+    i32 hideHudKey;     ///< 1 to 12 for F1 to F12, 0 for none.
 } yml_t;
 
 // Globals
@@ -445,6 +446,13 @@ void readYml() {
         yml.enemyTurnSpeed = std::clamp(config["enemyTurnSpeed"].as<i32>(3), 1, 4);
 
         yml.voiceVolume = std::clamp(config["voiceVolume"].as<i32>(100), 0, 100);
+
+        std::string key = config["hideHudKey"].as<std::string>("none");
+        for (i32 i = 1; i <= 12; i++) {
+            if (_stricmp(key.c_str(), std::format("F{}", i).c_str()) == 0) {
+                yml.hideHudKey = i;
+            }
+        }
     }
     catch (const std::exception& e) {
         // A missing or malformed file must not take the game down at startup.
@@ -465,6 +473,7 @@ void readYml() {
     LOG("SaveBackups: {}", yml.saveBackups);
     LOG("EnemyTurnSpeed: {}", yml.enemyTurnSpeed);
     LOG("VoiceVolume: {}", yml.voiceVolume);
+    LOG("HideHudKey: {}", yml.hideHudKey != 0 ? std::format("F{}", yml.hideHudKey) : "none");
     LOG("-------------------------------------");
 }
 
@@ -3871,7 +3880,7 @@ BOOL APIENTRY DllMain(
                 addMenuWheel();
                 fixMovieVolume();
                 setVoiceVolume(yml.voiceVolume);
-                FixedStep::install(yml.enemyTurnSpeed, engine.pads, engine.activePad);
+                FixedStep::install(yml.enemyTurnSpeed, engine.pads, engine.activePad, yml.hideHudKey);
             }
         }
         catch (const std::exception& e) {

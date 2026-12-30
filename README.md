@@ -59,6 +59,7 @@ Adds support for ultrawide resolutions and additional features.
 - Optional: runs on Vulkan with DXVK, off by default
 - Optional: skips the SEGA logo when the game starts (`skipLogo`)
 - Optional: quieter voices in talks and battles
+- Optional: a key that hides the HUD in battles while you hold it, for clean pictures (`hideHudKey`)
 
 ## Build and Install
 ### Using CMake
