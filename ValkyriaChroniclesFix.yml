@@ -14,6 +14,10 @@ resolution:
 # Runs the game in a borderless window instead of exclusive fullscreen.
 borderless: true
 
+# The most frames per second. 0 is uncapped: as many as your PC can draw. Below 15 it counts as 15.
+# The game's speed stays the same. With V-Sync and exclusive fullscreen, your display is still the limit.
+cap: 0
+
 # Unstretches, constrains, and centers the HUD and menus to 16:9.
 # Full screen fades, menu dimmers, screen effects and the 3D view still cover the whole screen.
 hud: true

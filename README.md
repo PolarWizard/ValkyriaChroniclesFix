@@ -11,7 +11,8 @@ Adds support for ultrawide resolutions and additional features.
 - Borderless fullscreen
   - In the size of the monitor you chose in the launcher
 - Runs at its original speed at every frame rate
-  - Movement and the camera are as smooth as your display allows, up to the refresh rate set in the launcher
+  - No FPS cap: the game draws as many frames as your PC can. `cap` in the yml sets a limit
+  - Movement and the camera are as smooth as your display allows
   - Without the mod, many timers run faster above 30 FPS, and below 30 FPS the whole game slows down
   - Buttons react a little later than at 60 FPS without the mod. Turning and aiming do not
 - Sharper picture: removes a slight blur the game puts over everything, text included
@@ -111,6 +112,9 @@ DXVK runs the game on Vulkan instead of on Direct3D 9. It comes with the mod and
 - Adjust settings in `Valkyria Chronicles/scripts/ValkyriaChroniclesFix.yml`
 
 ### More about some settings
+- `cap`: the refresh rate and the frame limiter in the launcher no longer limit the frame rate
+- `cap`: with V-Sync on in the launcher and `borderless: false`, the refresh rate of the display is still the limit
+- `cap`: with less than 30, enemy turns can speed up less while you hold the button
 - `hideHudKey`: menus, subtitles and black fades disappear too while you hold the key
 - `hideHudKey`: in the book, in story scenes and while characters talk, the key does nothing
 - `enemyLevelBonus`: counts from the start of a battle. A save made during a battle keeps the levels it was started with

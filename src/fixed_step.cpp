@@ -102,7 +102,7 @@ namespace FixedStep
             i64 frequency = 0;
             i32 speed = 1;          ///< How many times as fast the steps follow each other, see [`wantsFastForward`].
             i64 stepPeriod = 0;
-            i64 framePeriod = 0;    ///< The shortest time between two frames, by the refresh rate of the settings.
+            i64 framePeriod = 0;    ///< The shortest time between two frames, by the option `cap`. 0 without one.
             i64 stepDue = 0;        ///< When the next step is due. The last one was due a step period earlier.
             i64 frameStart = 0;     ///< When to start drawing the frame being prepared.
             i64 frameDue = 0;       ///< The time that frame shows, see [`expectFrame`].
@@ -193,7 +193,8 @@ namespace FixedStep
          * @brief How short the next step may be, by what the last one has drawn.
          *
          * @details
-         * With at most one picture there is nothing to blend: a black screen or a logo. A step is one frame then.
+         * With at most one picture there is nothing to blend: a black screen or a logo. A step is as long as a frame at the
+         * refresh rate of the launcher then.
          * Behind an opaque fade the game counts updates before it goes on, and nothing can be seen. The steps are as long as
          * at 60 FPS then. A fade that is not at its usual depth (`+0x88`, usually `+0x90`) may be behind a text or a picture.
          */
@@ -257,7 +258,7 @@ namespace FixedStep
 
         /**
          * @brief Measures the frame that has just been presented. The next one can start now, but not before the time the
-         * refresh rate of the settings allows.
+         * option `cap` allows.
          *
          * @param first Whether it was the first one of its step.
          */
@@ -333,9 +334,8 @@ namespace FixedStep
             fastForward = wantsFastForward();
             clock.speed = fastForward ? enemyTurn.speed : 1;
             clock.stepPeriod = clock.frequency / (stepsPerSecond * clock.speed);
-            u32 frameTime = field<u32>(ctx.esp, 0x14);      // in 1/1000 of 1/60 s, like the time step
-            u32 passTime = (std::min)(fullStep, (std::max)(frameTime, clock.shortestStep));
-            clock.framePeriod = frameTime * clock.frequency / 60000;
+            u32 refreshPeriod = field<u32>(ctx.esp, 0x14);  // in 1/1000 of 1/60 s, like the time step
+            u32 passTime = (std::min)(fullStep, (std::max)(refreshPeriod, clock.shortestStep));
             bool loading = *game.fastForward != 0;
             if (loading || !clock.recorded) {
                 for (const Channel* channel : channels) {
@@ -359,7 +359,8 @@ namespace FixedStep
             }
             clock.presented = false;
             if (loading || clock.frameDue - clock.stepDue >= maxSteps * clock.stepPeriod) {
-                clock.stepDue = clock.frameDue;
+                // In a faster enemy turn a frame can always be that late, so as many steps as possible are made up.
+                clock.stepDue = clock.frameDue - (clock.speed > 1 ? (maxSteps - 1) * clock.stepPeriod : 0);
             }
             clock.stepDue += passTime * clock.frequency / (60000 * clock.speed);
             clock.skipFrame = clock.stepDue <= clock.frameDue;
@@ -484,7 +485,7 @@ namespace FixedStep
     }
 
     /**
-     * @brief Runs the game logic 30 times a second and draws as many frames as the display shows.
+     * @brief Runs the game logic 30 times a second and draws as many frames as the PC can, or as the option `cap` allows.
      *
      * @details
      * The unmodified main loop (`FUN_00821960`) runs one update and draws one frame per pass, and passes the refresh
@@ -506,7 +507,7 @@ namespace FixedStep
      * - `0x00821d63`, Present in the main loop, skipped in a step that is not drawn or has presented its frames already.
      * - `0x005cf72f`, where each update flips the two water targets. The one not drawn to is the picture of the frame
      *   before, so a step that is not drawn must not flip them.
-     * - `0x00821a4a` limits the refresh rate to 150. Only drawing follows it now, so the limit is raised.
+     * - `0x00821a4a` limits the refresh rate to 150. Only the steps on a black screen follow it now, so the limit is raised.
      * - `FUN_005ba810` searches the enemy's route: it tries 800 neighbours per update (`0x005bb2c5`) and gives up after 240
      *   updates (`0x005ba8aa`). Twice as many tries and half the updates find the same routes in the same time as at
      *   60 FPS.
@@ -522,7 +523,7 @@ namespace FixedStep
      * nothing waits. Before and after, some steps on a black screen only count up to the next stage. They are shorter, see
      * [`shortestStep`]. The fade is found in the update of `VlSimpleMovie` (`0x00607599`): its colour is at `+0x94`.
      */
-    void install(i32 enemyTurnSpeed, uintptr_t* pads, u32* activePad, i32 hideHudKey) {
+    void install(i32 cap, i32 enemyTurnSpeed, uintptr_t* pads, u32* activePad, i32 hideHudKey) {
         FixedStep::hideHudKey = hideHudKey;
         auto operand = []<typename T>(T*& pointer, uintptr_t address) { pointer = *reinterpret_cast<T**>(address); };
         try {
@@ -576,6 +577,7 @@ namespace FixedStep
             LARGE_INTEGER frequency;
             QueryPerformanceFrequency(&frequency);
             clock.frequency = frequency.QuadPart;
+            clock.framePeriod = cap == 0 ? 0 : clock.frequency / cap;
 
             hook(limiter, beginStep);
             hook(present, [](SafetyHookContext& ctx) {
@@ -608,7 +610,7 @@ namespace FixedStep
             std::string halfTheUpdates = "78 00 00 00";     // 120
             Utils::patch(routeTries + 0x04, twiceTheTries);
             Utils::patch(routeUpdates + 0x06, halfTheUpdates);
-            spdlog::info("fixedStep : {} steps per second", stepsPerSecond);
+            spdlog::info("fixedStep : {} steps per second, {}", stepsPerSecond, cap == 0 ? "no frame cap" : std::format("at most {} frames", cap));
         }
         catch (const std::exception& e) {
             hooks.clear();

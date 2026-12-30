@@ -93,6 +93,7 @@ typedef struct yml_t {
     bool masterEnable;
     resolution_t resolution;
     bool borderless;
+    i32 cap;            ///< The most frames per second, 0 for no limit.
     bool hud;
     bool dxvk;
     bool skipLogo;
@@ -448,6 +449,9 @@ void readYml() {
         yml.resolution.height = config["resolution"]["height"].as<i32>(0);
         yml.borderless = config["borderless"].as<bool>(true);
 
+        i32 cap = std::lround(config["cap"].as<f32>(0.0f));
+        yml.cap = cap <= 0 ? 0 : (std::max)(cap, 15);
+
         yml.hud = config["hud"].as<bool>(true);
 
         yml.dxvk = config["dxvk"].as<bool>(false);
@@ -484,6 +488,7 @@ void readYml() {
     LOG("Resolution.Width: {}", yml.resolution.width);
     LOG("Resolution.Height: {}", yml.resolution.height);
     LOG("Borderless: {}", yml.borderless);
+    LOG("Cap: {}", yml.cap);
     LOG("HUD: {}", yml.hud);
     LOG("DXVK: {}", yml.dxvk);
     LOG("SkipLogo: {}", yml.skipLogo);
@@ -4011,7 +4016,7 @@ BOOL APIENTRY DllMain(
                 BattleOptions::install(module, yml.battle);
                 followSoundDevice();
                 FixedStep::blendEnemyRanges = yml.battle.showEnemyRanges;
-                FixedStep::install(yml.enemyTurnSpeed, engine.pads, engine.activePad, yml.hideHudKey);
+                FixedStep::install(yml.cap, yml.enemyTurnSpeed, engine.pads, engine.activePad, yml.hideHudKey);
             }
         }
         catch (const std::exception& e) {

@@ -115,10 +115,11 @@ namespace FixedStep
     /**
      * @brief Decouples the game logic from the frame rate, or changes nothing if any part of it is not found.
      *
+     * @param cap The most frames per second, 0 for no limit.
      * @param enemyTurnSpeed How many times as fast enemy turns run while the player holds the button for it.
      * @param pads The game's virtual pads, null if they were not found.
      * @param activePad Which of them the player uses.
      * @param hideHudKey 1 to 12: frames are drawn without the HUD while F1 to F12 is held in a battle. 0: always with it.
      */
-    void install(i32 enemyTurnSpeed, uintptr_t* pads, u32* activePad, i32 hideHudKey);
+    void install(i32 cap, i32 enemyTurnSpeed, uintptr_t* pads, u32* activePad, i32 hideHudKey);
 }
