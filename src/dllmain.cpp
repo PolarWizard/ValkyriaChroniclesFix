@@ -3224,6 +3224,49 @@ void fixInkLines() {
 }
 
 /**
+ * @brief Draws the grain of the watercolor paper as large at every resolution as at 1280x720.
+ *
+ * @details
+ * The paper is a picture that `FUN_006282a0` repeats every 512 pixels. At 3840x2160 it has a third of the size it was
+ * drawn for, and moves only a third as far when the camera looks up or down.
+ *
+ * How was this found?
+ * The factor `1 / 512` at `0x0062876f` and `512 / DisplayHeight` at `0x0062848c`, which gives the angle by which the
+ * camera has to pitch for the paper to move by the height of the picture.
+ *
+ * Why it works:
+ * The first hook divides that angle, `[esp+0x84]`, and the second how often the paper repeats across the screen,
+ * `[esp+0x14]` by `[esp+0x18]`. Both are then what they are at 720 lines.
+ *
+ * @return void
+ */
+void fixPaperGrain() {
+    Utils::SignatureHook angleHook {
+        .tag = "fixPaperGrain (angle)",
+        .signature = "D9 9C 24 84 00 00 00    8D 87 90 00 00 00",
+        .offset = 7
+    };
+    Utils::SignatureHook repeatHook {
+        .tag = "fixPaperGrain (repeat)",
+        .signature = "D9 5C 24 18    D9 E8    D9 54 24 1C    D9 5C 24 20    E8 ?? ?? ?? ??    D9 44 24 30",
+        .offset = 4
+    };
+    bool enable = yml.masterEnable && screenStruct.boxHeight != nullptr;
+    Utils::injectHook(enable, module, angleHook,
+        [](SafetyHookContext& ctx) {
+            *reinterpret_cast<f32*>(ctx.esp + 0x84) /= pixelScale();
+        }
+    );
+    Utils::injectHook(enable, module, repeatHook,
+        [](SafetyHookContext& ctx) {
+            f32* repeats = reinterpret_cast<f32*>(ctx.esp + 0x14);
+            repeats[0] /= pixelScale();
+            repeats[1] /= pixelScale();
+        }
+    );
+}
+
+/**
  * @brief Draws the pencil strokes in shadows as steep on ultrawide screens as at 16:9.
  *
  * @details
@@ -3950,6 +3993,7 @@ BOOL APIENTRY DllMain(
             fixPlayTime();
             fixPictureBlur();
             fixInkLines();
+            fixPaperGrain();
             fixPencilStrokes();
             fixTextureSharpness();
             fixFlatTextures();

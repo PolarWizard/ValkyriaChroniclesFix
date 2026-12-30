@@ -26,6 +26,7 @@ Adds support for ultrawide resolutions and additional features.
 - Units that evade have as much time to get out of the way at every frame rate as at 30 FPS
   - Without the mod, the first bullet often still hits them above 30 FPS
 - Ink outlines are thicker at high resolutions, and their pencil grain is as large as at 1280x720
+- The grain of the watercolor paper is as large at every resolution as at 1280x720
 - Shots spread as widely at every resolution as at 1280x720
   - Weapons are therefore less accurate at high resolutions than without the mod
 - Very small aim movements no longer go right or up whatever the direction
