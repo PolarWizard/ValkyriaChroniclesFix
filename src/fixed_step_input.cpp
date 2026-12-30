@@ -195,6 +195,7 @@ namespace FixedStep
             std::array<u8, size> last{};        ///< Down in the last step.
             std::array<u8, size> released{};    ///< Up at the end of the last step, for the game or in fact, or since then.
             std::array<u8, size> pressed{};     ///< Went down after that.
+            std::array<u8, size> ignored{};     ///< Counts as up until it is up.
 
             Buttons() {
                 released.fill(0xff);
@@ -202,8 +203,10 @@ namespace FixedStep
 
             void add(const u8* state) {
                 for (size_t i = 0; i < size; i++) {
-                    pressed[i] |= state[i] & released[i];
-                    released[i] |= ~state[i];
+                    ignored[i] &= state[i];
+                    const u8 down = state[i] & ~ignored[i];
+                    pressed[i] |= down & released[i];
+                    released[i] |= ~down;
                 }
             }
 
@@ -211,7 +214,7 @@ namespace FixedStep
             void step(u8* state) {
                 add(state);
                 for (size_t i = 0; i < size; i++) {
-                    const u8 up = ~state[i];
+                    const u8 up = ~state[i] | ignored[i];
                     state[i] = (last[i] & ~released[i]) | (pressed[i] & ~last[i]);
                     pressed[i] &= last[i];
                     last[i] = state[i];
@@ -236,6 +239,15 @@ namespace FixedStep
             const std::array<u32, 4>* keyboardId = nullptr;
             std::array<u32, 4>* lastUsed = nullptr;     ///< Id of the device whose buttons the game shows.
         } devices;
+
+        /// Tab, Enter, Escape and Space pressed together with Alt are for Windows. In the game they are X, Start, B and A.
+        void ignoreWindowsKeys(const u8* keys) {
+            if (((keys[DIK_LMENU] | keys[DIK_RMENU]) & 0x80) != 0) {
+                for (u8 key : { DIK_TAB, DIK_RETURN, DIK_ESCAPE, DIK_SPACE }) {
+                    devices.keyboard.ignored[key] = 0xff;
+                }
+            }
+        }
 
         /// Shows the keys instead of a controller's buttons when the mouse is used.
         void mouseUsed(const DIMOUSESTATE2& state) {
@@ -345,6 +357,7 @@ namespace FixedStep
         }
         auto* keyboard = field<IDirectInputDevice8A*>(devices.server, 0x2504);
         if (u8 keys[256]; keyboard != nullptr && SUCCEEDED(keyboard->GetDeviceState(sizeof(keys), keys))) {
+            ignoreWindowsKeys(keys);
             devices.keyboard.add(keys);
         }
         auto* mouse = field<IDirectInputDevice8A*>(devices.server, 0x251c);
@@ -507,6 +520,7 @@ namespace FixedStep
             });
             hook(find("53    68 00 01 00 00    50    FF D2    85 C0") + 0x09, [](SafetyHookContext& ctx) {
                 if (SUCCEEDED(ctx.eax)) {
+                    ignoreWindowsKeys(reinterpret_cast<u8*>(ctx.ebx));
                     devices.keyboard.step(reinterpret_cast<u8*>(ctx.ebx));
                 }
             });
