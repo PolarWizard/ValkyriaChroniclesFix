@@ -58,6 +58,8 @@ Adds support for ultrawide resolutions and additional features.
 - Xbox controllers over Bluetooth without Steam Input no longer press two buttons at once
 - Moving or clicking the mouse shows the keys again after you used a controller
 - The pictures for left and right on the left stick of an Xbox controller are no longer swapped
+- Texts show the buttons of the controller you use, also with two controllers
+  - A controller that is not set up in the launcher gets Xbox prompts. Without the mod texts have a gap instead
 - The view no longer turns further when you leave the game's window while you move the mouse
 - Pedals, throttles and similar devices you do not touch no longer act as a stick that is held
 - Diagonals on the d-pad work on controllers that are not Xbox ones
@@ -70,7 +72,7 @@ Adds support for ultrawide resolutions and additional features.
   - Needs an output device when the game starts
 - PlayStation button prompts for DualShock 4 and DualSense
   - Turn Steam Input off and set up the controller in the game's launcher
-  - Without that setup the buttons do the right things too, but only the save screens show them
+  - Without that setup the buttons do the right things too, but most prompts are those of an Xbox controller
   - Share, Options, L3 and R3 still show as numbers
 - The screen no longer turns off while you play with a controller
 - Backs up your saves at start and after every save

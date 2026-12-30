@@ -3610,6 +3610,75 @@ void fixPlayStationPrompts() {
 }
 
 /**
+ * @brief Shows the buttons of the controller in use in texts, and Xbox buttons for one without pictures.
+ *
+ * @details
+ * Pictures for a DirectInput controller come from the launcher. Without them the HUD kept the buttons of the device used
+ * before, and texts had a gap. With several such controllers, texts always showed the buttons of the last one.
+ *
+ * How was this found?
+ * - Texts: `FUN_0080cde0` finds a button's place in the font texture, one column for each device: two for keys, Xbox, then
+ *   the DirectInput controllers. At `0x0080ce87` it is one of those, but the loop behind it always ends at the last column.
+ *   `[ebx+0x10]` is the id of the button in the table at `0x01750640`, EDI and ESI are its row and the height of one, and
+ *   `[esp+0x20]` is the width of a column. At `0x0080cee1` BP is x and `[esp+0x10]` is y.
+ * - HUD: `FUN_0081f180` picks the texture. At `0x0081f2bc` ESI is an entry with a list at `+0x20`, `+0x24` long: 0x18 bytes
+ *   for each controller, the product GUID first and the texture at `+0x14`. `0x0081f2b1` takes the Xbox texture.
+ *
+ * Why it works:
+ * The columns were made from the same list of pictures, in the same order. Both hooks compare it with the id of the device
+ * used last (`0x01b84720`).
+ *
+ * @return void
+ */
+void fixPadPrompts() {
+    static const GUID* lastUsed = nullptr;
+    static uintptr_t textEnd = 0;
+    static uintptr_t xboxTexture = 0;
+    Utils::SignatureHook textHook {
+        .tag = "fixPadPrompts (text)",
+        .signature = "8B 53 10    E8 ?? ?? ?? ??    8B C8    85 C9    74 4C    8B 51 2C"
+    };
+    Utils::SignatureHook hudHook {
+        .tag = "fixPadPrompts (HUD)",
+        .signature = "8B 7E 20    89 7C 24 20    85 FF    74 ??    8B 6E 24"
+    };
+    if (yml.masterEnable) {
+        lastUsed = resolveOperand<GUID>("BA ?? ?? ?? ??    E8 ?? ?? ?? ??    85 C0    74 14    0F B7 6C 24 20", 0x01);
+        textEnd = Utils::patternScan(module.address, textHook.signature) + 0x5a;
+        xboxTexture = Utils::patternScan(module.address, hudHook.signature) - 0x0b;
+    }
+    Utils::injectHook(lastUsed != nullptr && buttonPrompts != nullptr, module, textHook,
+        [](SafetyHookContext& ctx) {
+            std::span prompts(buttonPrompts, 168);
+            auto prompt = std::ranges::find(prompts, *reinterpret_cast<i32*>(ctx.ebx + 0x10), &ButtonPrompt::id);
+            if (prompt == prompts.end()) {
+                return;
+            }
+            std::span pictures(prompt->first, prompt->last);
+            auto picture = std::ranges::find(pictures, *lastUsed, &PadPicture::pad);
+            const u32 column = picture != pictures.end() ? 3 + (picture - pictures.begin()) : 2;
+            ctx.ebp = static_cast<u16>(column * *reinterpret_cast<u32*>(ctx.esp + 0x20));
+            *reinterpret_cast<u32*>(ctx.esp + 0x10) = static_cast<u16>(ctx.esi * ctx.edi);
+            ctx.eip = textEnd;
+        }
+    );
+    Utils::injectHook(lastUsed != nullptr, module, hudHook,
+        [](SafetyHookContext& ctx) {
+            struct PadTexture {
+                GUID pad;
+                u32 unused;
+                void* texture;
+            };
+            std::span textures(*reinterpret_cast<PadTexture**>(ctx.esi + 0x20), *reinterpret_cast<u32*>(ctx.esi + 0x24));
+            auto isUsed = [](const PadTexture& t) { return t.pad == *lastUsed && t.texture != nullptr; };
+            if (std::ranges::none_of(textures, isUsed)) {
+                ctx.eip = xboxTexture;
+            }
+        }
+    );
+}
+
+/**
  * @brief Lists the input devices (HID) that are plugged in now.
  *
  * @return std::string The device paths in upper case, each ends with a null, or an empty string if Windows gave no list.
@@ -4128,6 +4197,7 @@ BOOL APIENTRY DllMain(
             fixFlatTextures();
             fixPlayStationPrompts();
             fixPlayStationButtons();
+            fixPadPrompts();
             fixDeviceChangeFreeze();
             fixFocusSound();
             fixMenuKeys();
