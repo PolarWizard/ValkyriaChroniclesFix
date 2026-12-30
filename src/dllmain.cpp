@@ -2039,6 +2039,57 @@ void fixErrorMessage() {
 }
 
 /**
+ * @brief Stops very small aim movements from going right or up, whatever their direction.
+ *
+ * @details
+ * A soldier's aim is stored in 1/65536 of a turn. `FUN_00502b80` turns it by an amount to the side, `FUN_00502cc0` up and
+ * down. Both scale the amount by the zoom, and one that is cut to 0 by that still moves by 1 in its direction. But an
+ * amount that is 0 from the start is treated as a negative one, and moves by -1. Slow mouse movements at a low
+ * sensitivity end there.
+ *
+ * How was this found?
+ * `0x00502c54` compares the amount (`[ebp+8]`) with 0 and `0x00502c5e` jumps to the -1 for everything that is not above it.
+ * `0x00502dad` does the same with ESI.
+ *
+ * Why it works:
+ * With an amount of 0 the hooks continue behind both branches, so the aim stays where it is.
+ *
+ * @return void
+ */
+void fixSmallAim() {
+    Utils::SignatureHook sideHook {
+        .tag = "fixSmallAim (side)",
+        .signature = "83 7D 08 00    8B 87 90 00 00 00    7E 05    01 70 04    EB 03    FF 48 04",
+        .offset = 0
+    };
+    Utils::SignatureHook heightHook {
+        .tag = "fixSmallAim (height)",
+        .signature = "8B 87 90 00 00 00    85 F6    7E 04    FF 00    EB 0C    FF 08    EB 08",
+        .offset = 0
+    };
+    static uintptr_t sideEnd = 0;
+    static uintptr_t heightEnd = 0;
+    if (yml.masterEnable) {
+        sideEnd = Utils::patternScan(module.address, sideHook.signature) + 0x14;
+        heightEnd = Utils::patternScan(module.address, heightHook.signature) + 0x1a;
+    }
+    Utils::injectHook(yml.masterEnable, module, sideHook,
+        [](SafetyHookContext& ctx) {
+            if (*reinterpret_cast<i32*>(ctx.ebp + 8) == 0) {
+                ctx.eip = sideEnd;
+            }
+        }
+    );
+    Utils::injectHook(yml.masterEnable, module, heightHook,
+        [](SafetyHookContext& ctx) {
+            if (ctx.esi == 0) {
+                ctx.eip = heightEnd;
+            }
+        }
+    );
+}
+
+/**
  * @brief Counts the play time in the save list at every frame rate.
  *
  * @details
@@ -3365,6 +3416,7 @@ BOOL APIENTRY DllMain(
             fixFullscreenSprites();
             fixEffects2d();
             fixErrorMessage();
+            fixSmallAim();
             fixPlayTime();
             fixPictureBlur();
             fixTextureSharpness();
