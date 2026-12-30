@@ -23,6 +23,8 @@ Adds support for ultrawide resolutions and additional features.
 - Shots spread as widely at every resolution as at 1280x720
   - Weapons are therefore less accurate at high resolutions than without the mod
 - Soldiers no longer fall through the ground at the end of some ladders
+- Soldiers get up the fallen plate on Marmota's End at every frame rate
+  - Without the mod they stop halfway, as if at an invisible wall. The higher the frame rate, the harder it is to get past
 - The command map cursor selects units as easily at high resolutions as at 1280x720
 - No long freeze when the book opens, or when a dialogue or a potential's cut-in starts
   - Only in a window or borderless

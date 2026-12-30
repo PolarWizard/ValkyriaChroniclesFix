@@ -1278,6 +1278,52 @@ void fixLadders() {
 }
 
 /**
+ * @brief Lets soldiers walk up the fallen plate on Marmota's End at every frame rate.
+ *
+ * @details
+ * The player's soldiers stand only on ground up to 30 degrees steep. The controller tests the triangle where each move
+ * ends and takes the move back if it is steeper. The first strip of the fallen plate has 31.08 degrees and is up to 3
+ * units wide. A soldier runs 54 units per second. At 30 FPS a move is 1.8 units long and sometimes ends behind the strip, at
+ * 144 FPS it hardly ever does, and the soldier stops there as if at a wall.
+ *
+ * How was this found?
+ * `FUN_00486ef0` creates a soldier's controller (`FUN_00579690`) with the angle 0x1555, 65536 being a full turn, whose
+ * cosine it gets from `FUN_00416320`. The strip is triangle 5 of the map's `vm022_col_h03.cvd`.
+ *
+ * Why it works:
+ * The hook sits at the call of `FUN_00416320` and replaces its argument with 31.25 degrees. Nothing else on the plate is
+ * steeper than 30 degrees. Other maps have ground between the two angles as well, so they keep the limit of the game.
+ *
+ * The map is the number in the name of its file, `vmap_set_022_00.mxe`, which `FUN_004dc2a0` loads. It is always known
+ * here: only units of the side `[0x0174a1f0]` get a controller. The battle's constructor (`FUN_00481050`) sets that to
+ * -1, and `FUN_004dbe50` sets the player's side from the record that holds the map number. Battles that are started,
+ * loaded or follow another one all go through both. The computer's soldiers have no controller and so no limit.
+ *
+ * @return void
+ */
+void fixMarmotaRamp() {
+    Utils::SignatureHook hook {
+        .tag = __func__,
+        .signature = "68 55 15 00 00    DD 5C 24 5C    D9 87 F4 00 00 00    D8 44 24 34    D9 84 24 98 00 00 00    DC 0D ?? ?? ?? ??    "
+                     "DE C1    DD 5C 24 64    D9 87 F8 00 00 00    DD 5C 24 6C    E8",
+        .offset = 0x30
+    };
+    static uintptr_t* gameInfo = nullptr;
+    if (yml.masterEnable) {
+        // `mov edi, [gameInfo]; mov ecx, [edi+0x13b4]; mov edx, [ecx+0xc]; mov ecx, [edx+0x18]`: the number for the file name.
+        gameInfo = resolveOperand<uintptr_t>("8B 3D ?? ?? ?? ??    8B 8F B4 13 00 00    8B 51 0C    8B 4A 18", 0x02);
+    }
+    Utils::injectHook(gameInfo != nullptr, module, hook,
+        [](SafetyHookContext& ctx) {
+            uintptr_t battle = *reinterpret_cast<uintptr_t*>(*gameInfo + 0x13B4);
+            if (*reinterpret_cast<i32*>(*reinterpret_cast<uintptr_t*>(battle + 0x0C) + 0x18) == 22) {
+                *reinterpret_cast<i32*>(ctx.esp) = 0x1639;
+            }
+        }
+    );
+}
+
+/**
  * @brief Keeps the command mode eye marks where a 16:9 screen puts them.
  *
  * @details
@@ -3162,6 +3208,7 @@ BOOL APIENTRY DllMain(
             fixEvasionTiming();
             fixShotSpread();
             fixLadders();
+            fixMarmotaRamp();
             fixEyeMarks();
             fixHudModels();
             fixRadar();
