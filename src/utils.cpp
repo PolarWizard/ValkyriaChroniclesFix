@@ -68,11 +68,12 @@ namespace Utils
         return pattern;
     }
 
-    std::pair<u32, u32> getDesktopDimensions()
+    std::pair<u32, u32> getDesktopDimensions(const char* monitor)
     {
-        DEVMODE devMode{};
-        devMode.dmSize = sizeof(DEVMODE);
-        if (EnumDisplaySettings(nullptr, ENUM_CURRENT_SETTINGS, &devMode)) {
+        DEVMODEA devMode{};
+        devMode.dmSize = sizeof(devMode);
+        if (EnumDisplaySettingsA(monitor, ENUM_CURRENT_SETTINGS, &devMode) ||
+            EnumDisplaySettingsA(nullptr, ENUM_CURRENT_SETTINGS, &devMode)) {
             return { devMode.dmPelsWidth, devMode.dmPelsHeight };
         }
         return {};

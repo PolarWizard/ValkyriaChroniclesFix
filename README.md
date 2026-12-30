@@ -9,6 +9,7 @@ Adds support for ultrawide resolutions and additional features.
 - Support for ultrawide resolutions
 - Centered 16:9 HUD
 - Borderless fullscreen
+  - In the size of the monitor you chose in the launcher
 - Runs at its original speed at every frame rate
   - Movement and the camera are as smooth as your display allows, up to the refresh rate set in the launcher
   - Without the mod, many timers run faster above 30 FPS, and below 30 FPS the whole game slows down

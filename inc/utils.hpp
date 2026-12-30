@@ -112,11 +112,13 @@ namespace Utils
     std::string bytesToString(std::span<const u8> bytes);
 
     /**
-     * @brief Get the width and height of the desktop in pixels.
+     * @brief Get the width and height of a monitor's desktop in pixels.
+     *
+     * @param monitor Name of the monitor, such as `\\.\DISPLAY1`. Without one, or if it is gone, the primary monitor.
      *
      * @return std::pair<u32, u32> containing the width and height.
      */
-    std::pair<u32, u32> getDesktopDimensions();
+    std::pair<u32, u32> getDesktopDimensions(const char* monitor = nullptr);
 
     /**
      * @brief Patch an area of memory with a pattern.

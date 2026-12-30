@@ -588,16 +588,27 @@ void fixLargeAddressAware() {
  * the monitor's origin: W x H covering the whole screen at the desktop resolution. A smaller `resolution`, such as
  * 21:9 on a 32:9 monitor, gives a centered borderless window.
  *
+ * The desktop size is that of the monitor chosen in the launcher, on which `FUN_00821110` puts the window. Its entry of
+ * `system_config.xml` is in EAX at `0x004043d8`: height at +0, width at +4, the monitor's name at +0x0c. The game only
+ * gets there with a chosen monitor; without one the window goes to the primary monitor, and its size is taken.
+ *
  * A `resolution` of 0 keeps the desktop's in borderless mode and the launcher's otherwise, so with `borderless`
  * off and no `resolution` the game starts exactly as the launcher set it up.
  *
  * @return void
  */
 void fixDisplayMode() {
+    static const char* monitor = nullptr;   // The primary monitor.
     Utils::SignatureHook sizeHook {
         .tag = "fixDisplayMode (size)",
         .signature = "8B 48 04    8B 30    EB 0A    B9 00 05 00 00    BE D0 02 00 00    8B DE    C1 E3 04",
         .offset = 0x11
+    };
+    // The same place without the bytes that the size hook, which goes in first, replaces.
+    Utils::SignatureHook monitorHook {
+        .tag = "fixDisplayMode (monitor)",
+        .signature = "8B 48 04    8B 30    EB 0A    B9 00 05 00 00    BE D0 02 00 00",
+        .offset = 0
     };
     Utils::SignatureHook styleHook {
         .tag = "fixDisplayMode (style)",
@@ -639,7 +650,7 @@ void fixDisplayMode() {
     Utils::injectHook(enable, module, sizeHook,
         [](SafetyHookContext& ctx) {
             // 0 keeps the desktop resolution in a borderless window and the launcher's otherwise.
-            auto [desktopWidth, desktopHeight] = Utils::getDesktopDimensions();
+            auto [desktopWidth, desktopHeight] = Utils::getDesktopDimensions(monitor);
             i32 defaultWidth = yml.borderless ? static_cast<i32>(desktopWidth) : static_cast<i32>(ctx.ecx);
             i32 defaultHeight = yml.borderless ? static_cast<i32>(desktopHeight) : static_cast<i32>(ctx.esi);
             i32 w = yml.resolution.width > 0 ? yml.resolution.width : defaultWidth;
@@ -648,6 +659,13 @@ void fixDisplayMode() {
                 ctx.ecx = static_cast<uintptr_t>(w);
                 ctx.esi = static_cast<uintptr_t>(h);
             }
+            spdlog::info("fixDisplayMode : {}x{}, desktop {}x{} on {}", w, h, desktopWidth, desktopHeight,
+                monitor != nullptr ? monitor : "the primary monitor");
+        }
+    );
+    Utils::injectHook(borderless, module, monitorHook,
+        [](SafetyHookContext& ctx) {
+            monitor = reinterpret_cast<const char*>(ctx.eax + 0x0C);
         }
     );
     Utils::injectHook(borderless, module, styleHook,
