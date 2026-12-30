@@ -48,6 +48,8 @@ Adds support for ultrawide resolutions and additional features.
   - Voices and talks keep their speed. `enemyTurnSpeed` in the yml changes it
 - An enemy tank that gets stuck no longer holds up the enemy turn forever
 - The mouse wheel moves through menus and lists
+- Controller buttons show when you use a controller with Steam Input on
+  - Without the mod the keys can stay on screen
 - Moving or clicking the mouse shows the keys again after you used a controller
 - Movies follow the volume settings: the higher one of music and effects counts
 - PlayStation button prompts for DualShock 4 and DualSense

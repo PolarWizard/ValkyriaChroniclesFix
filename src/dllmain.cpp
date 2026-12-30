@@ -3462,6 +3462,8 @@ std::string listInputDevices() {
  *   first hook keeps the list from before each search. The second hides a message from the game's test (`eax` is its
  *   `wParam`) if the list is still the same, so a new controller, mouse or keyboard is still found as before.
  * - The paths in that list have the same ids as WMI's answer, so the third hook looks there instead.
+ * - With Steam Input on, DirectInput finds Steam's own controller (28DE:11FF), which neither list has. The game then read
+ *   the controller twice and showed the keys, as it has no pictures for that one. The third hook counts it as XInput.
  * - `FUN_00822070` returns 0 if it cannot read a controller, but its caller only skips negative results. The empty state
  *   then counts as "up" held down until the next search, which hidden messages put off. The patch (`js` to `je`) skips it.
  * - A controller that was just found or lost is not acquired yet. `FUN_00822070` then acquires it and returns 1, still with
@@ -3523,6 +3525,10 @@ void fixDeviceChangeFreeze() {
     );
     // The product id is in the high word, the vendor id in the low word.
     auto isXInput = +[](const u32* product) -> i32 {
+        constexpr u32 steamController = 0x11FF28DE;
+        if (*product == steamController) {
+            return 1;
+        }
         if (devices.empty()) {
             return isXInputHook.ccall<i32>(product);
         }
