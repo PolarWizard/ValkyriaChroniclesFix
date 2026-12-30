@@ -2004,6 +2004,43 @@ void fixFullscreenSprites() {
     );
 }
 
+/**
+ * @brief Counts the play time in the save list at every frame rate.
+ *
+ * @details
+ * `FUN_006051d0` adds the time step to the play time (`[[0x01b83eb4]+4]+8`, 64 bits, in 1/60 s) as a whole number, and
+ * drops the rest. Above 63 FPS the step is less than 1, so the clock stands still. At 40 FPS it loses a third.
+ *
+ * How was this found?
+ * Seven states of the game call it once per update. The step (`0x01a7c5ac`) plus 0.05 is cut to an integer at
+ * `0x0060520d` and stored at `[esp+8]`, and `0x00605211` adds that to the play time.
+ *
+ * Why it works:
+ * The hook replaces the integer by the whole part of a running sum, and keeps the rest for the next update.
+ *
+ * @return void
+ */
+void fixPlayTime() {
+    static const f32* timeStep = nullptr;
+    Utils::SignatureHook hook {
+        .tag = __func__,
+        .signature = "8B 44 24 08    03 42 08    13 4A 0C",
+        .offset = 0
+    };
+    if (yml.masterEnable) {
+        timeStep = resolveOperand<f32>("D9 05 ?? ?? ?? ??    A1 ?? ?? ?? ??    DC 05 ?? ?? ?? ??    8B 50 04    33 C9", 0x02);
+    }
+    Utils::injectHook(timeStep != nullptr, module, hook,
+        [](SafetyHookContext& ctx) {
+            static f32 time = 0.0f;
+            time += *timeStep;
+            i32 whole = static_cast<i32>(time);
+            time -= static_cast<f32>(whole);
+            *reinterpret_cast<i32*>(ctx.esp + 8) = whole;
+        }
+    );
+}
+
 namespace {
     /// The world translation `fixEffects2d` shifted for one TexScreen draw, restored right after it.
     struct EffectShift {
@@ -3293,6 +3330,7 @@ BOOL APIENTRY DllMain(
             fixBookPageMesh();
             fixFullscreenSprites();
             fixEffects2d();
+            fixPlayTime();
             fixPictureBlur();
             fixTextureSharpness();
             fixPlayStationPrompts();

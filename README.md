@@ -32,6 +32,8 @@ Adds support for ultrawide resolutions and additional features.
 - The command map cursor selects units as easily at high resolutions as at 1280x720
 - No long freeze when the book opens, or when a dialogue or a potential's cut-in starts
   - Only in a window or borderless
+- Play time in the save list is right at every frame rate
+  - Without the mod it stands still above 63 FPS
 - Plugging in or removing a USB stick no longer freezes the game
   - A controller still causes a very short pause
 - Music and voices come back when you leave the game's window for only a moment
