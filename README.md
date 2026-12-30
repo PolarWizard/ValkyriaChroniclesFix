@@ -12,7 +12,7 @@ Adds support for ultrawide resolutions and additional features.
 - Runs at its original speed at every frame rate
   - Movement and the camera are as smooth as your display allows, up to the refresh rate set in the launcher
   - Without the mod, many timers run faster above 30 FPS, and below 30 FPS the whole game slows down
-  - Buttons react a little later than at 60 FPS without the mod, and the gun of your tank turns more slowly. Other turning and aiming do not
+  - Buttons react a little later than at 60 FPS without the mod. Turning and aiming do not
 - Sharper picture: removes a slight blur the game puts over everything, text included
 - Textures are as sharp on Intel Arc and newer Intel graphics, and with DXVK, as on NVIDIA cards
   - Without the mod they are softer there, and the striped curtain at the edge of the battlefield is missing

@@ -160,6 +160,32 @@ namespace FixedStep
             });
         }
 
+        /**
+         * @brief Turns the gun of the player's tank as fast as at 60 FPS, like the aim it follows.
+         *
+         * @details
+         * The gun adds a fixed angle per update, 2.5 degrees for the Edelweiss. A shot waits until it has arrived.
+         *
+         * How was this found?
+         * `FUN_00612270` starts a turn of one part of a gun, and `FUN_006120b0` adds the speed (`+0x50`) in each update
+         * until the goal (`+0x54`) is reached. The third argument is the speed. If it is 0, the part's own speed
+         * (`+0x64`) counts, which comes from the weapon. Only the player's aim, the return of a gun after an attack or an
+         * interception, the recoil and two guns that are part of a map pass 0. Interceptions and the enemy's attacks
+         * pass a speed for the turn to their target.
+         *
+         * Why it works:
+         * The hook sits behind the choice of the speed, which is in EAX. The recoil (`+0x48` is 2) and the enemy phase
+         * keep their speed. The game stops the part at the goal whatever the speed is. It also shoots after 120 updates
+         * of waiting (`0x0050aa42`). Half a turn takes 36 of them with the Edelweiss, so that limit stays.
+         */
+        void hookGunTurn() {
+            hook(find("8B 45 10    89 73 54    85 C0    75 03    8B 43 64    8B 7D 0C    83 FF FF") + 0x0d, [](SafetyHookContext& ctx) {
+                if (field<i32>(ctx.ebp, 0x10) == 0 && field<i32>(ctx.ebx, 0x48) != 2 && !isEnemyPhase()) {
+                    ctx.eax = static_cast<uintptr_t>(static_cast<i32>(ctx.eax) * stepTime);
+                }
+            });
+        }
+
         /// The buttons of one device, one bit each.
         template <size_t size>
         struct Buttons {
@@ -300,6 +326,7 @@ namespace FixedStep
     const Channel inputChannel {
         .install = [] {
             hookAimWaits();
+            hookGunTurn();
             hook(find("8B 40 0C    D9 40 30    8B 0D ?? ?? ?? ??    DC C8    89 81") + 0x03, [](SafetyHookContext& ctx) {
                 perStep(ctx.eax, { 0x38, 0x3c, 0x40, 0x48, 0x4c, 0x50, 0x54 });
             });
