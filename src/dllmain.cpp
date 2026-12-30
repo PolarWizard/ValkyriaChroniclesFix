@@ -3217,6 +3217,34 @@ void fixFocusSound() {
 }
 
 /**
+ * @brief Keeps effect sounds from staying silent after a cut-in that ends early.
+ *
+ * @details
+ * `FUN_00471ea0` runs the cut-in of a potential (`SlgPotentialCutinProduction`). Its first update turns the effects down
+ * through `[0x01b835dc]+0x1ed6c`, the volume they fade to. If no unit is active at that moment, it then ends the cut-in
+ * at once, but only the normal end at `0x00471f27` turns the volume up again. The effects would stay silent until the
+ * next cut-in ends.
+ *
+ * How was this found?
+ * By reading every place that changes that volume.
+ *
+ * Why it works:
+ * The patch turns the early end into a jump to the normal one. Both destroy the cut-in's picture and set the same final
+ * state, and they need the same registers and stack.
+ *
+ * @return void
+ */
+void fixCutInSound() {
+    Utils::SignaturePatch patch {
+        .tag = __func__,
+        .signature = "8B 80 30 02 00 00    89 44 24 ??    3B C7    75 33    8B 8E 88 00 00 00    3B CF    74 0D",
+        .patch = "E9 FE FE FF FF",
+        .patchOffset = 0x14
+    };
+    Utils::injectPatch(yml.masterEnable, module, patch);
+}
+
+/**
  * @brief The entry for a function in a module's import table, which every call of that import goes through.
  *
  * @return void** The entry, or nullptr if the module does not import the function by name.
@@ -3423,6 +3451,7 @@ BOOL APIENTRY DllMain(
             fixPlayStationPrompts();
             fixDeviceChangeFreeze();
             fixFocusSound();
+            fixCutInSound();
             if (yml.masterEnable) {
                 FixedStep::install();
             }
