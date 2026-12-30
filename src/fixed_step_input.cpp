@@ -35,7 +35,6 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
-#include <bit>
 #include <span>
 #include <vector>
 
@@ -231,6 +230,7 @@ namespace FixedStep
             Buttons<8> mouse;
             std::array<Buttons<132>, 20> controllers;   ///< Read through DirectInput, see [`controllerButtons`].
             std::array<bool, 20> reported{};    ///< Those controllers have sent a report since they were acquired.
+            std::array<u8, 4> dpads{};      ///< Those of the controller that the game looks at now.
             LONG x = 0, y = 0, wheel = 0;   ///< Reading the mouse sets its counts back to 0.
             i32 wheelReads = 0;     ///< Reads in which the wheel had moved.
             const std::array<u32, 4>* keyboardId = nullptr;
@@ -265,13 +265,15 @@ namespace FixedStep
         constexpr uintptr_t controllerList = 0x259c;    ///< In the server: a device at `+0`, its DIJOYSTATE2 at `+0x24`.
         constexpr uintptr_t controllerSize = 0x13c;
 
-        /// The buttons of a DirectInput controller and behind them its d-pads. The game knows four directions of those.
+        /// The buttons of a DirectInput controller and behind them its d-pads: one bit each for up, right, down and left.
         std::array<u8, 132> controllerButtons(const DIJOYSTATE2& state) {
             std::array<u8, 132> buttons{};
             std::ranges::copy(state.rgbButtons, buttons.begin());
             for (size_t i = 0; i < 4; i++) {
-                DWORD angle = state.rgdwPOV[i];
-                buttons[128 + i] = angle < 36000 && angle % 9000 == 0 ? 1 << (angle / 9000) : 0;
+                if (state.rgdwPOV[i] < 36000) {
+                    const DWORD eighth = (state.rgdwPOV[i] + 2250) / 4500 % 8;
+                    buttons[128 + i] = 1 << (eighth / 2) | 1 << ((eighth + 1) / 2 % 4);
+                }
             }
             return buttons;
         }
@@ -434,6 +436,9 @@ namespace FixedStep
      * The game shows the buttons of the device used last, whose id is at `[0x01b84720]`. Keys and controllers set it
      * (`0x00823ef2` for the keys), but the mouse does not, so the buttons of a controller stayed. [`mouseUsed`] sets it too.
      *
+     * The game compares the angle of a d-pad with the direction of a button (`0x00823b69`, the d-pad's number in ECX), so a
+     * diagonal was no direction at all. The hook answers with that direction if it is one of the two that are pressed.
+     *
      * When a device comes or goes, `FUN_00823390` opens all of them again (`0x0082348f`) and then left without reading any,
      * so everything held was up for a step and pressed again after it. The hook on that jump (`0x0082349b`) goes on with
      * the normal reading instead. The keyboard and the mouse are ready by then. The controllers have to be acquired first, and
@@ -479,6 +484,7 @@ namespace FixedStep
             hook(find("E8 ?? ?? ?? ??    85 C0    0F ?? ?? ?? ?? ??    BB FE FF FF FF") + 0x05, [](SafetyHookContext& ctx) {
                 const uintptr_t controller = ctx.ebp - 0x28;
                 const size_t i = (controller - ctx.esi - controllerList) / controllerSize;
+                devices.dpads = {};
                 if (i >= devices.controllers.size()) {
                     return;
                 }
@@ -488,15 +494,15 @@ namespace FixedStep
                 }
                 auto& state = field<DIJOYSTATE2>(controller, 0x24);
                 centreRestingAxes(controller, state, hasReported(i, state));
-                const auto down = controllerButtons(state);
-                auto buttons = down;
+                auto buttons = controllerButtons(state);
                 devices.controllers[i].step(buttons.data());
                 std::copy_n(buttons.begin(), 128, state.rgbButtons);
-                for (size_t pov = 0; pov < 4; pov++) {
-                    const u8 direction = buttons[128 + pov];
-                    if (direction != down[128 + pov]) {
-                        state.rgdwPOV[pov] = direction != 0 ? std::countr_zero(direction) * 9000 : 0xffffffff;
-                    }
+                std::copy_n(buttons.begin() + 128, 4, devices.dpads.begin());
+            });
+            hook(find("8B 54 8D 1C    3B 50 08    75 ??    8B 07") + 0x04, [](SafetyHookContext& ctx) {
+                const DWORD wanted = field<DWORD>(ctx.eax, 0x08);
+                if (ctx.ecx < devices.dpads.size() && wanted < 36000 && wanted % 9000 == 0) {
+                    ctx.edx = (devices.dpads[ctx.ecx] & 1 << (wanted / 9000)) != 0 ? wanted : 0xffffffff;
                 }
             });
             hook(find("53    68 00 01 00 00    50    FF D2    85 C0") + 0x09, [](SafetyHookContext& ctx) {
