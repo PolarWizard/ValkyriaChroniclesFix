@@ -120,9 +120,13 @@ namespace FixedStep
          * In a battle the game tells: see `findCameras`. What it does not mark there is a move, however fast: aiming, a dive
          * from the map and turning with the mouse start at full speed. The mouse moved the camera by up to 1.75, half a turn
          * makes 2, and a talk scene that puts it elsewhere without a mark made 9, hence the limit of 3. A cut in a scripted
-         * scene of the desert battle was 1.12 and rolled the camera by 29 degrees. The mouse rolled it by 12 at most, so
-         * with more than 22 the limit is 1. All this only holds while the target is where the camera system wants it. The
-         * opening of a battle moves the same camera on its own.
+         * scene of the desert battle was 1.12 and rolled the camera by 29 degrees, one in stage 15 was 0.98. The mouse
+         * rolled it by 12 at most, so with more than 22 the limit is 0.5. It is also 0.5 if the camera moved by more
+         * than 1000 and the distance to the target changed more than 7.4 times. From the armoured train to the bridge the
+         * camera takes two steps. The first was 1.31, moved it by 1605 and 1224 and changed the distance 14 and 10 times,
+         * and is treated as a cut. The way back from a hit to a camera far away can change the distance as much, but moves
+         * about 300. All this only holds while the target is where the camera system wants it. The opening of a battle
+         * moves the same camera on its own.
          *
          * Not recognized, and so blended within one step: the camera behind a tank's gun was put 15 units further two times.
          *
@@ -145,7 +149,10 @@ namespace FixedStep
             f32 size = (std::max)({ now, before, view.talk ? 10.0f : 20.0f });
             f32 limit = view.talk ? 0.1f : std::abs(now - before) > 0.08f * size ? 0.22f : 1.0f;
             if (view.steered && last.steered) {
-                limit = std::abs(static_cast<i16>(view.pose.roll - last.pose.roll)) > 4000 ? 1.0f : 3.0f;
+                limit = std::abs(static_cast<i16>(view.pose.roll - last.pose.roll)) > 4000 ? 0.5f : 3.0f;
+                if (view.moved > 1000.0f && std::abs(std::log((std::max)(now, 20.0f) / (std::max)(before, 20.0f))) > 2.0f) {
+                    limit = 0.5f;
+                }
             }
             if (view.camera == jumpedCamera && view.moved > smallestJump) {
                 return true;
