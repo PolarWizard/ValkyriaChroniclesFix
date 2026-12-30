@@ -56,6 +56,9 @@ jobs:
           }
 
           $zip.Dispose()
+          # The download is always the newest loader. Test a new one with the game before changing this.
+          $hash = "7212baab459e5bd9b648f03afa11d29869a71d8a1578e679f7479ca0bcbd83fa"
+          if ((Get-FileHash "package/$file.dll" -Algorithm SHA256).Hash -ne $hash) { throw "$file.dll is not the tested one" }
 
           powershell Compress-Archive -Path package/* -DestinationPath ValkyriaChroniclesFix_${{ github.ref_name }}.zip
 
