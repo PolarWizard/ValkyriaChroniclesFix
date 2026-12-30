@@ -74,6 +74,10 @@ namespace
  * completely faded in (`+0x1b8` is 1) and not moving (`+0x1c8` is 0). Notches that come in between wait for that. The
  * wheel is set to 0 once it is counted, because there can be several frames for one update of the input.
  *
+ * The same hook stops a fault of the game: the list repeats what is held every 0.1 s after 0.4 s, also A and B (3 and 4). A
+ * button held a little too long answered the question whether to overwrite a save, or loaded one. `+0x1b4` is the time since
+ * the last repeat in ms. At 0 it never gets that far. A new press does not depend on it.
+ *
  * @return void
  */
 void addMenuWheel() {
@@ -124,9 +128,13 @@ void addMenuWheel() {
     );
     Utils::injectHook(hooked, module, saves,
         [](SafetyHookContext& ctx) {
+            constexpr u32 accept = 3, back = 4;
             static i32 turned = 0;
             const uintptr_t list = ctx.ebx;
             u32& held = field<u32>(ctx.ebp, 0x1c);
+            if (held == accept || held == back) {
+                field<i32>(list, 0x1b4) = 0;
+            }
             if (server == 0 || field<i32>(list, 0x1a0) != 1 || held != 0) {
                 turned = 0;
                 return;
