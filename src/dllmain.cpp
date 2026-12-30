@@ -3395,6 +3395,55 @@ void fixFlatTextures() {
     );
 }
 
+/// Whether a DirectInput product id is that of a DualShock 4 (first and second model, wireless adapter), DualSense or DualSense Edge.
+bool isPlayStationPad(u32 product) {
+    constexpr u32 pads[] = { 0x05C4054C, 0x09CC054C, 0x0BA0054C, 0x0CE6054C, 0x0DF2054C };
+    return std::ranges::find(pads, product) != std::end(pads);
+}
+
+/**
+ * @brief Gives PlayStation controllers the right buttons without the game's launcher.
+ *
+ * @details
+ * A DirectInput controller that is not in `input_config.xml` gets the game's default buttons. They do not fit: cross was
+ * the circle button, circle was cross, and Share, Options, L3 and R3 were mixed up.
+ *
+ * How was this found?
+ * `FUN_006de4e0` returns the binding of a button. At `0x006de5f8` no entry matched and the controller is not an XInput
+ * one. EAX is three times the button, the index into the default table at `0x01704bc8`, and the product GUID of the
+ * controller is at `[ebp-0x14]`.
+ *
+ * Why it works:
+ * The index is moved so that it leads into a corrected copy of that table. What is set in the launcher is found before.
+ *
+ * @return void
+ */
+void fixPlayStationButtons() {
+    static std::array<PadBinding, 24> buttons;
+    static uintptr_t defaults = 0;
+    Utils::SignatureHook hook {
+        .tag = __func__,
+        .signature = "8B 4D FC    5F    5E    33 CD    8D 04 85 ?? ?? ?? ??    5B    E8 ?? ?? ?? ??    8B E5    5D    C2 18 00    CC"
+    };
+    if (yml.masterEnable) {
+        defaults = reinterpret_cast<uintptr_t>(resolveOperand<PadBinding>(hook.signature, 0x0A));
+    }
+    if (defaults != 0) {
+        std::copy_n(reinterpret_cast<PadBinding*>(defaults), buttons.size(), buttons.begin());
+        // Start, Select, A, B, L3 and R3: Options, Share, cross, circle, L3 and R3. X and Y are right.
+        for (auto [button, index] : { std::pair(0, 9), { 1, 8 }, { 14, 1 }, { 15, 2 }, { 22, 10 }, { 23, 11 } }) {
+            buttons[button].index = index;
+        }
+    }
+    Utils::injectHook(defaults != 0, module, hook,
+        [](SafetyHookContext& ctx) {
+            if (isPlayStationPad(*reinterpret_cast<u32*>(ctx.ebp - 0x14))) {
+                ctx.eax += static_cast<i32>(reinterpret_cast<uintptr_t>(buttons.data()) - defaults) / 4;
+            }
+        }
+    );
+}
+
 /**
  * @brief Draws a PlayStation button over a button picture of the game, if the picture belongs to a PlayStation pad.
  *
@@ -3410,10 +3459,8 @@ bool drawPlayStationButton(u8* dds, u32 size, const GUID& pad, i32 button) {
     constexpr u32 headerSize = 128;
     // DualShock 4 and DualSense buttons 0 to 7: square, cross, circle, triangle, L1, R1, L2, R2.
     constexpr i32 cells[][2] = { {3, 97}, {85, 97}, {126, 97}, {44, 97}, {169, 137}, {87, 137}, {210, 137}, {128, 137} };
-    // Product and vendor id: DualShock 4 (first and second model, wireless adapter), DualSense, DualSense Edge.
-    constexpr u32 pads[] = { 0x05C4054C, 0x09CC054C, 0x0BA0054C, 0x0CE6054C, 0x0DF2054C };
 
-    if (dds == nullptr || std::ranges::find(pads, pad.Data1) == std::end(pads)) {
+    if (dds == nullptr || !isPlayStationPad(pad.Data1)) {
         return false;
     }
     PadBinding* binding = padBinding(padSettings, pad, button);
@@ -4006,6 +4053,7 @@ BOOL APIENTRY DllMain(
             fixTextureSharpness();
             fixFlatTextures();
             fixPlayStationPrompts();
+            fixPlayStationButtons();
             fixDeviceChangeFreeze();
             fixFocusSound();
             fixCutInSound();

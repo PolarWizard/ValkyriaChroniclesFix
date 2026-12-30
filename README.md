@@ -65,6 +65,7 @@ Adds support for ultrawide resolutions and additional features.
   - Needs an output device when the game starts
 - PlayStation button prompts for DualShock 4 and DualSense
   - Turn Steam Input off and set up the controller in the game's launcher
+  - Without that setup the buttons do the right things too, but only the save screens show them
   - Share, Options, L3 and R3 still show as numbers
 - The screen no longer turns off while you play with a controller
 - Backs up your saves at start and after every save
