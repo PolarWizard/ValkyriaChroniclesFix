@@ -2582,6 +2582,10 @@ void fixTextLayout() {
  * the alpha the overlay eased this frame (`[esp+0x14]`), inside the overlay's own render-state bracket
  * (`0x0040234d..0x00402f29`), like the overlay's own black quads. If that site is not found, no bars are drawn.
  *
+ * The overlay also made its text larger by the display scaling of Windows, but not the boxes around it: at 150% the
+ * text did not fit any more. At `0x00401ec6` it multiplies the size of its font by `GetDeviceCaps(LOGPIXELSY)`, before it
+ * divides by 72. The multiplication is replaced by one with 96, the value at 100%.
+ *
  * @return void
  */
 void fixSaveLoad() {
@@ -2641,6 +2645,13 @@ void fixSaveLoad() {
             saveLoadBars = { saveLoadBarsHooked, { x, y, x169 - x, h }, { x169 + w169, y, x + w - (x169 + w169), h } };
         }
     );
+    Utils::SignaturePatch fontPatch {
+        .tag = "fixSaveLoad (font)",
+        .signature = "03 CA    0F AF CF    68 ?? ?? ?? ??    6A 00    6A 00    B8 C7 71 1C C7",
+        .patch = "6B C9 60",    // imul ecx, ecx, 96
+        .patchOffset = 0x02
+    };
+    Utils::injectPatch(enable, module, fontPatch);
 }
 
 /**
