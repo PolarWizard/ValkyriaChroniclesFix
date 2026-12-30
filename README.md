@@ -20,6 +20,7 @@ Adds support for ultrawide resolutions and additional features.
   - Without the mod, the first bullet often still hits them above 30 FPS
 - Shots spread as widely at every resolution as at 1280x720
   - Weapons are therefore less accurate at high resolutions than without the mod
+- Soldiers no longer fall through the ground at the end of some ladders
 - The command map cursor selects units as easily at high resolutions as at 1280x720
 - No long freeze when the book opens, or when a dialogue or a potential's cut-in starts
   - Only in a window or borderless

@@ -1212,6 +1212,71 @@ void fixShotSpread() {
     );
 }
 
+namespace {
+    uintptr_t moveUnit;     ///< `FUN_0048af70`: moves the unit in ECX by the vector at EAX. 1 on the stack leaves out gravity.
+
+    /// Sets a unit down on ground that is at most 0.75 units below it. Inline assembly is not allowed in a lambda.
+    void setDown(uintptr_t unit) {
+        f32 way[4] = { 0.0f, -0.75f, 0.0f, 0.0f };
+        __asm {
+            push 1
+            lea eax, way
+            mov ecx, unit
+            call moveUnit
+        }
+    }
+}
+
+/**
+ * @brief Keeps soldiers from falling through the ground at the end of a ladder.
+ *
+ * @details
+ * `SlgSystemStateClimbLadder` (`FUN_004ddc70`) puts a soldier at the other end of the ladder, with the feet exactly on the
+ * floor that `FUN_004cf2c0` finds there. On sloping ground the round lower end of the physics controller then already
+ * touches the ground beside the feet. The first updates only pull the soldier down, and he sinks in until nothing holds
+ * him any more. The longer an update, the deeper it pulls him, so it happens most at 30 FPS, the length of this mod's step.
+ *
+ * How was this found?
+ * On the map of chapter 15a (`vmap_set_018_00.mxe`), soldiers fell every time at the lower end of one ladder and at the
+ * upper end of two others.
+ *
+ * Why it works:
+ * The first hook sits at the call that places the controller (`FUN_0048b040`) and puts the soldier 0.75 units higher,
+ * about a twentieth of his height. That is enough for the steepest of these places. The second one sits right after it and
+ * sets him down with the game's own move (`FUN_0048af70`), which stops at the ground. The game moves him again only when the
+ * screen is clear, so without this he would drop in plain sight. Both sides use this code.
+ *
+ * @return void
+ */
+void fixLadders() {
+    Utils::SignatureHook placeHook {
+        .tag = __func__,
+        .signature = "8D 44 24 20    8B F7    E8 ?? ?? ?? ??    EB 32",
+        .offset = 6
+    };
+    Utils::SignatureHook placedHook {
+        .tag = __func__,
+        .signature = "E8 ?? ?? ?? ??    85 C0    74 25    6A 00    68",
+        .offset = 0
+    };
+    std::string moveSignature = "53    8B DC    83 EC 08    83 E4 F0    83 C4 04    55    8B 6B 04    89 6C 24 04    8B EC    83 EC 20    83 B9 C0 02 00 00 00";
+    moveUnit = Utils::patternScan(module.address, moveSignature);
+    if (moveUnit == 0) {
+        LOG("Did not find the move of a unit");
+        return;
+    }
+    Utils::injectHook(yml.masterEnable, module, placeHook,
+        [](SafetyHookContext& ctx) {
+            *reinterpret_cast<f32*>(ctx.eax + 0x04) += 0.75f;
+        }
+    );
+    Utils::injectHook(yml.masterEnable, module, placedHook,
+        [](SafetyHookContext& ctx) {
+            setDown(ctx.edi);
+        }
+    );
+}
+
 /**
  * @brief Keeps the command mode eye marks where a 16:9 screen puts them.
  *
@@ -3085,6 +3150,7 @@ BOOL APIENTRY DllMain(
             fixEvasion();
             fixEvasionTiming();
             fixShotSpread();
+            fixLadders();
             fixEyeMarks();
             fixHudModels();
             fixRadar();
