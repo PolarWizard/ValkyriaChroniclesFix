@@ -131,6 +131,7 @@ namespace FixedStep
 
         /// Sets where `element` was a step ago, or leaves it where it is if it has nothing to do with `before`. A sprite can
         /// have parts that jump while others stand still, as the medallion on the bar with the command points does.
+        /// What was invisible and is more than half opaque now appears at once, or a Yes/No window comes after its text.
         void connect(Element& element, const Element& before) {
             Matrix from = before.matrix;
             f32 textX = before.textPosition[0] - element.textPosition[0];
@@ -162,6 +163,9 @@ namespace FixedStep
             for (size_t i = 0; sameParts && i < element.vertices.size(); i++) {
                 if (parts == 1 || !jumped[i / partSize]) {
                     element.verticesBefore[i] = before.vertices[i];
+                    if (before.vertices[i].color[3] == 0 && element.vertices[i].color[3] > 127) {
+                        element.verticesBefore[i].color = element.vertices[i].color;
+                    }
                 }
             }
         }
