@@ -47,6 +47,7 @@ Adds support for ultrawide resolutions and additional features.
 - PlayStation button prompts for DualShock 4 and DualSense
   - Turn Steam Input off and set up the controller in the game's launcher
   - Share, Options, L3 and R3 still show as numbers
+- The screen no longer turns off while you play with a controller
 - Large Address Aware (4 GB patch, applied automatically)
 - Optional: runs on Vulkan with DXVK, off by default
 - Optional: skips the SEGA logo when the game starts (`skipLogo`)

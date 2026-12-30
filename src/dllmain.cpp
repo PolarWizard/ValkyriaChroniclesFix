@@ -3420,6 +3420,9 @@ void fixDeviceChangeFreeze() {
  * sound. It is 1 when the window is not, so a focus that comes and goes within one pass, for example while the game
  * loads, does not start the sound in the background.
  *
+ * The same message also keeps the screen on while the window is active. Windows does not count a controller as input, so
+ * it turned the screen off during long play, and the game never asks it not to.
+ *
  * @return void
  */
 void fixFocusSound() {
@@ -3435,7 +3438,9 @@ void fixFocusSound() {
     }
     Utils::injectHook(soundResumed != nullptr, module, hook,
         [](SafetyHookContext& ctx) {
-            *soundResumed = ctx.ebp != WA_ACTIVE && ctx.ebp != WA_CLICKACTIVE;
+            bool active = ctx.ebp == WA_ACTIVE || ctx.ebp == WA_CLICKACTIVE;
+            *soundResumed = !active;
+            SetThreadExecutionState(active ? ES_CONTINUOUS | ES_DISPLAY_REQUIRED : ES_CONTINUOUS);
         }
     );
 }
