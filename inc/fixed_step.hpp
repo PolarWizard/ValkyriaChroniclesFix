@@ -67,6 +67,9 @@ namespace FixedStep
     /// Whether the areas of the option `showEnemyRanges` are drawn. Set before [`install`].
     inline bool blendEnemyRanges = false;
 
+    /// What the wheel moved since the last frame, for the list of saves, which the game handles once per frame.
+    inline i32 frameWheel = 0;
+
     /// Reads the buttons between two steps, so that a step sees what was pressed and released again before it.
     void sampleInput();
 

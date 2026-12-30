@@ -447,6 +447,7 @@ namespace FixedStep
                 channel->open(alpha, cameraCut);
             }
             drawLists();
+            frameWheel = 0;
             for (const Channel* channel : channels | std::views::reverse) {
                 channel->close();
             }

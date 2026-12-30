@@ -569,6 +569,7 @@ namespace FixedStep
                     state.lX += devices.x;
                     state.lY += devices.y;
                     state.lZ += devices.wheel;
+                    frameWheel += state.lZ;
                     mouseUsed(state);
                     if (state.lZ != 0 && field<i16>(ctx.esi, 0x2574) == 0) {
                         wheelZoom = (std::min)(static_cast<f32>(devices.wheelReads), stepTime) / stepTime;

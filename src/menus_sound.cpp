@@ -33,6 +33,7 @@
 #include <cstdlib>
 #include <utility>
 
+#include "fixed_step.hpp"
 #include "menus_sound.hpp"
 
 namespace
@@ -71,8 +72,9 @@ namespace
  *
  * The list of saves is no such menu. `FUN_00401df0` draws and handles it in every frame. At `0x0040204c` EBX is the
  * list and `[ebp+0x1c]` what is held: 1 for up, 2 for down. It takes that only while it shows the list (`+0x1a0` is 1),
- * completely faded in (`+0x1b8` is 1) and not moving (`+0x1c8` is 0). Notches that come in between wait for that. The
- * wheel is set to 0 once it is counted, because there can be several frames for one update of the input.
+ * completely faded in (`+0x1b8` is 1) and not moving (`+0x1c8` and its goal `+0x1cc` are 0). Notches that come in between
+ * wait for that. Above 1000 FPS, a move can still be at 0 in the frame after its start. There can be several frames for one
+ * update of the input and, below 30 FPS, two updates for one frame, so the list has a count of its own, `frameWheel`.
  *
  * The same hook stops a fault of the game: the list repeats what is held every 0.1 s after 0.4 s, also A and B (3 and 4). A
  * button held a little too long answered the question whether to overwrite a save, or loaded one. `+0x1b4` is the time since
@@ -83,7 +85,6 @@ namespace
 void addMenuWheel() {
     static uintptr_t pad = 0;   ///< Not null during the call.
     static u32 directions;      ///< What the pad has without the wheel.
-    static uintptr_t server = 0;
     // `call edx; pop edi; mov esp, ebp; pop ebp; ret 4`. The branches around the call end behind it as well.
     Utils::SignatureHook after {
         .tag = __func__,
@@ -111,7 +112,7 @@ void addMenuWheel() {
     Utils::injectHook(hooked, module, before,
         [](SafetyHookContext& ctx) {
             static i32 turned = 0;  ///< A wheel without notches reports smaller movements.
-            server = field<uintptr_t>(ctx.eax, 0x14);
+            const uintptr_t server = field<uintptr_t>(ctx.eax, 0x14);
             if (field<u32>(ctx.eax, 0x60) != 0) {
                 turned = 0;
             }
@@ -135,12 +136,13 @@ void addMenuWheel() {
             if (held == accept || held == back) {
                 field<i32>(list, 0x1b4) = 0;
             }
-            if (server == 0 || field<i32>(list, 0x1a0) != 1 || held != 0) {
+            if (field<i32>(list, 0x1a0) != 1 || held != 0) {
                 turned = 0;
                 return;
             }
-            turned += std::exchange(field<i32>(server, 0x2510), 0);
-            if (std::abs(turned) >= WHEEL_DELTA && field<f32>(list, 0x1b8) == 1.0f && field<f32>(list, 0x1c8) == 0.0f) {
+            turned = std::clamp(turned + std::exchange(FixedStep::frameWheel, 0), -5 * WHEEL_DELTA, 5 * WHEEL_DELTA);
+            const bool moving = field<f32>(list, 0x1c8) != 0.0f || field<f32>(list, 0x1cc) != 0.0f;
+            if (std::abs(turned) >= WHEEL_DELTA && field<f32>(list, 0x1b8) == 1.0f && !moving) {
                 held = turned > 0 ? up : down;
                 turned -= turned > 0 ? WHEEL_DELTA : -WHEEL_DELTA;
             }
