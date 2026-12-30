@@ -75,6 +75,7 @@ namespace Gdiplus {
 #include "utils.hpp"
 #include "fixed_step.hpp"
 #include "save_backup.hpp"
+#include "menus_sound.hpp"
 
 // Version string
 constexpr std::string VERSION = "2.1.1";
@@ -3863,6 +3864,7 @@ BOOL APIENTRY DllMain(
             skipLogo();
             installSaveBackups();
             if (yml.masterEnable) {
+                addMenuWheel();
                 FixedStep::install(yml.enemyTurnSpeed, engine.pads, engine.activePad);
             }
         }

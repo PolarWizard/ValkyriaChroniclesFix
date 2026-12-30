@@ -80,6 +80,7 @@ include(cmake/Dependencies.cmake)
 target_sources(${PROJECT_NAME} PRIVATE
     src/dllmain.cpp
     src/utils.cpp
+    src/menus_sound.cpp
     src/fixed_step.cpp
     src/fixed_step_input.cpp
     src/fixed_step_stored.cpp
