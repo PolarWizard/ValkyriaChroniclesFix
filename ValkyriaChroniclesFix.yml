@@ -3,6 +3,8 @@ name: Valkyria Chronicles Fix
 # Enables or disables this mod.
 masterEnable: true
 
+# ---------- Screen ----------
+
 # Resolution the game runs at. 0 uses the desktop resolution with borderless, else the launcher's.
 # A smaller size tries other aspect ratios in a centered borderless window, e.g. 5040x2160 for 21:9 at 2160p.
 resolution:
@@ -12,17 +14,15 @@ resolution:
 # Runs the game in a borderless window instead of exclusive fullscreen.
 borderless: true
 
-# Runs the game on Vulkan with DXVK instead of on Direct3D 9.
-# Uses the file scripts/dxvk/d3d9.dll, which comes with the mod.
-# If DXVK cannot run, the game starts without it. scripts/ValkyriaChroniclesFix.log says why.
-dxvk: false
-
 # Unstretches, constrains, and centers the HUD and menus to 16:9.
 # Full screen fades, menu dimmers, screen effects and the 3D view still cover the whole screen.
 hud: true
 
-# Skips the SEGA logo when the game starts.
-skipLogo: false
+# Runs the game on Vulkan with DXVK, which comes with the mod, instead of on Direct3D 9.
+# If DXVK cannot run, the game starts without it. scripts/ValkyriaChroniclesFix.log says why.
+dxvk: false
+
+# ---------- Saves and enemy turns ----------
 
 # Copies your saves to the folder savedata_backup in the game folder, at start and after every save.
 # Keeps the 60 newest copies. The newest copy of each save is never deleted.
@@ -31,26 +31,29 @@ saveBackups: true
 # Speed of enemy turns while you hold RB, E or the right mouse button, 1 to 4. 1 turns this off.
 enemyTurnSpeed: 3
 
+# ---------- Extras. All of them are off until you change them ----------
+
+# Skips the SEGA logo when the game starts.
+skipLogo: false
+
 # Volume of the voices in talks and battles in percent, 0 to 100. 100 is the original volume.
 # Voices in movies follow the volume settings in the game's options instead.
 voiceVolume: 100
 
-# Hides the HUD in battles for as long as this key is held, for clean pictures: F1 to F12, or none.
+# Hides the HUD in battles while you hold this key, for clean pictures: F1 to F12. none turns this off.
 # F5, F6, F7 and F9 are free. By default the game uses F1 to F3 and F8, and Steam takes screenshots with F12.
-# Menus, subtitles and black fades disappear too while the key is held.
-# In the book, in story scenes and while characters talk, the key does nothing.
 hideHudKey: none
 
-# Levels added to enemies, 0 to 25. 0 is the original game. Enemies do not go above level 25, aces not above 30.
-# 5 to 10 for a first run, 15 to 20 for New Game Plus. Tanks and most named enemies stay as they are.
-# Counts from the start of a battle. A save made during a battle keeps the levels it was started with.
+# ---------- Changes to the battles themselves. All of them are off until you change them ----------
+
+# Levels added to enemies, 0 to 25. 0 is the original game. 5 to 10 suits a first run, 15 to 20 New Game Plus.
+# Enemies do not go above level 25, aces not above 30. Tanks and most named enemies stay as they are.
 enemyLevelBonus: 0
 
 # Turns added to what each rank allows, 0 to 10. 0 is the original game.
-# The turn that ends the battle stays the same. A better rank gives more money and experience,
-# and achievements for A ranks become easier.
+# A better rank gives more money and experience. The turn that ends the battle stays the same.
 rankExtraTurns: 0
 
-# Shows on the command map where enemies fire at soldiers who move. Only enemies you can see, and only up to the first obstacle.
-# Enemies that only fire in their own turn, such as snipers and lancers, have no area. For tanks it is the machine gun.
+# Shows on the command map where the enemies you can see fire at soldiers who move.
+# Enemies that only fire in their own turn, such as snipers and lancers, have no area.
 showEnemyRanges: false

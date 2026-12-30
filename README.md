@@ -58,12 +58,12 @@ Adds support for ultrawide resolutions and additional features.
 - Large Address Aware (4 GB patch, applied automatically)
 - Optional: runs on Vulkan with DXVK, off by default
 - Optional: skips the SEGA logo when the game starts (`skipLogo`)
-- Optional: quieter voices in talks and battles
+- Optional: quieter voices in talks and battles (`voiceVolume`)
 - Optional: a key that hides the HUD in battles while you hold it, for clean pictures (`hideHudKey`)
 - Optional changes to battles, all off by default
-  - Enemies with higher levels
-  - More turns to earn each rank
-  - Areas on the command map where the enemies you can see fire at soldiers who move
+  - Enemies with higher levels (`enemyLevelBonus`)
+  - More turns to earn each rank (`rankExtraTurns`)
+  - Areas on the command map where the enemies you can see fire at soldiers who move (`showEnemyRanges`)
 
 ## Build and Install
 ### Using CMake
