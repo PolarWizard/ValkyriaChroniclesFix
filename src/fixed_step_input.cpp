@@ -34,6 +34,7 @@
 #include <xinput.h>
 #include <algorithm>
 #include <array>
+#include <bit>
 
 #include "fixed_step.hpp"
 
@@ -189,22 +190,31 @@ namespace FixedStep
         /// The buttons of one device, one bit each.
         template <size_t size>
         struct Buttons {
-            std::array<u8, size> seen{};    ///< Down at any time since the last step.
-            std::array<u8, size> last{};    ///< Down in the last step.
+            std::array<u8, size> last{};        ///< Down in the last step.
+            std::array<u8, size> released{};    ///< Up at the end of the last step, for the game or in fact, or since then.
+            std::array<u8, size> pressed{};     ///< Went down after that.
+
+            Buttons() {
+                released.fill(0xff);
+            }
 
             void add(const u8* state) {
                 for (size_t i = 0; i < size; i++) {
-                    seen[i] |= state[i];
+                    pressed[i] |= state[i] & released[i];
+                    released[i] |= ~state[i];
                 }
             }
 
-            /// Adds the presses that are over already. A button that was down in the last step was just released.
+            /// Makes every press and every release last a step. A press right after a release waits for the next one.
             void step(u8* state) {
+                add(state);
                 for (size_t i = 0; i < size; i++) {
-                    state[i] |= seen[i] & ~last[i];
+                    const u8 up = ~state[i];
+                    state[i] = (last[i] & ~released[i]) | (pressed[i] & ~last[i]);
+                    pressed[i] &= last[i];
                     last[i] = state[i];
+                    released[i] = ~state[i] | up;
                 }
-                seen = {};
             }
         };
 
@@ -216,6 +226,7 @@ namespace FixedStep
             std::array<Buttons<4>, 4> pads;
             Buttons<256> keyboard;
             Buttons<8> mouse;
+            std::array<Buttons<132>, 20> controllers;   ///< Read through DirectInput, see [`controllerButtons`].
             LONG x = 0, y = 0, wheel = 0;   ///< Reading the mouse sets its counts back to 0.
             i32 wheelReads = 0;     ///< Reads in which the wheel had moved.
         } devices;
@@ -229,6 +240,20 @@ namespace FixedStep
             }
             return reinterpret_cast<u8*>(&state.Gamepad);
         }
+
+        constexpr uintptr_t controllerList = 0x259c;    ///< In the server: a device at `+0`, its DIJOYSTATE2 at `+0x24`.
+        constexpr uintptr_t controllerSize = 0x13c;
+
+        /// The buttons of a DirectInput controller and behind them its d-pads. The game knows four directions of those.
+        std::array<u8, 132> controllerButtons(const DIJOYSTATE2& state) {
+            std::array<u8, 132> buttons{};
+            std::ranges::copy(state.rgbButtons, buttons.begin());
+            for (size_t i = 0; i < 4; i++) {
+                DWORD angle = state.rgdwPOV[i];
+                buttons[128 + i] = angle < 36000 && angle % 9000 == 0 ? 1 << (angle / 9000) : 0;
+            }
+            return buttons;
+        }
     }
 
     void sampleInput() {
@@ -239,6 +264,14 @@ namespace FixedStep
             // Asking for a pad that is not there can take long.
             if (XINPUT_STATE state; devices.connected[i] && (*devices.getPadState)(i, &state) == ERROR_SUCCESS) {
                 devices.pads[i].add(padButtons(state));
+            }
+        }
+        const u32 controllers = (std::min)(field<u32>(devices.server, 0x2598), static_cast<u32>(devices.controllers.size()));
+        for (u32 i = 0; i < controllers; i++) {
+            auto* controller = field<IDirectInputDevice8A*>(devices.server, controllerList + i * controllerSize);
+            if (DIJOYSTATE2 state; controller != nullptr && SUCCEEDED(controller->Poll()) &&
+                SUCCEEDED(controller->GetDeviceState(sizeof(state), &state))) {
+                devices.controllers[i].add(controllerButtons(state).data());
             }
         }
         auto* keyboard = field<IDirectInputDevice8A*>(devices.server, 0x2504);
@@ -269,8 +302,7 @@ namespace FixedStep
      * Not covered, at 30 steps: closing a window with a question takes 0.1 to 0.2 s longer, because the game counts updates
      * there, in steps that all windows share. The body of a tank turns faster at first and slower later than at 60 FPS. The
      * Shamrock turns more slowly and drives about 9% slower, and in reverse the Edelweiss starts faster. A tank of the
-     * computer is up to 17% too slow or 8% too fast, depending on its speed. A button that is released and pressed again
-     * within one step stays down, and a short tap on a controller that is read through DirectInput can still be lost.
+     * computer is up to 17% too slow or 8% too fast, depending on its speed.
      *
      * How was this found?
      * The speeds come from three records of the battle parameters (`[0x01b83eb4]`), in degrees or units per update:
@@ -297,7 +329,8 @@ namespace FixedStep
      *
      * `FUN_00823390` reads every device once per step, and only what is down at that moment counts. At 30 steps, half of
      * the presses that last 1/60 s were lost. The hooks are behind the calls that read an Xbox pad (`0x008234eb`, number in
-     * EDI), the keyboard (`0x00823c63`) and the mouse (`0x00823ffe`), the last two with the state at EBX. The wheel holds
+     * EDI), any other controller (`0x00823894`, its entry in the list of the server is 0x28 before EBP), the keyboard
+     * (`0x00823c63`) and the mouse (`0x00823ffe`), the last two with the state at EBX. The wheel holds
      * the zoom button for one step (`0x00824038`). The right stick, which keys can move too, does the same and is at
      * server `+0x2574`. `FUN_00503690` has stored the new zoom at `[esi+0xe8]` at `0x0050375f`, the old one is at
      * `[ebp-0x0c]`.
@@ -319,7 +352,8 @@ namespace FixedStep
      * on the same ground.
      *
      * [`sampleInput`] reads the devices between the steps. A button that went down and up again since the last step is
-     * down for one step, so the game sees one press. One that was down in the last step is not held any longer. For any
+     * down for one step, so the game sees one press. One that was down in the last step is not held any longer. If it was
+     * released and pressed again since then, it is up for one step and down in the next: the game sees two presses. For any
      * movement of the wheel, however small, the game zooms as far as in one update. So the zoom is that of 1/60 s for each
      * read in which the wheel had moved, up to the length of the step.
      */
@@ -342,6 +376,25 @@ namespace FixedStep
                 devices.connected[ctx.edi] = ctx.eax == ERROR_SUCCESS;
                 if (ctx.eax == ERROR_SUCCESS) {
                     devices.pads[ctx.edi].step(padButtons(field<XINPUT_STATE>(ctx.esi, 0x2528 + ctx.edi * 0x10)));
+                }
+            });
+            // fixDeviceChangeFreeze has already changed the jump, 0F 88, to 0F 84.
+            hook(find("E8 ?? ?? ?? ??    85 C0    0F ?? ?? ?? ?? ??    BB FE FF FF FF") + 0x05, [](SafetyHookContext& ctx) {
+                const uintptr_t controller = ctx.ebp - 0x28;
+                const size_t i = (controller - ctx.esi - controllerList) / controllerSize;
+                if (ctx.eax == 0 || i >= devices.controllers.size()) {
+                    return;
+                }
+                auto& state = field<DIJOYSTATE2>(controller, 0x24);
+                const auto down = controllerButtons(state);
+                auto buttons = down;
+                devices.controllers[i].step(buttons.data());
+                std::copy_n(buttons.begin(), 128, state.rgbButtons);
+                for (size_t pov = 0; pov < 4; pov++) {
+                    const u8 direction = buttons[128 + pov];
+                    if (direction != down[128 + pov]) {
+                        state.rgdwPOV[pov] = direction != 0 ? std::countr_zero(direction) * 9000 : 0xffffffff;
+                    }
                 }
             });
             hook(find("53    68 00 01 00 00    50    FF D2    85 C0") + 0x09, [](SafetyHookContext& ctx) {
