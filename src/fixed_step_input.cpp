@@ -25,7 +25,7 @@
 /**
  * @file fixed_step_input.cpp
  * @brief Keeps the speed of turning and aiming, and short presses, when the logic runs at another rate than 60 steps per
- * second.
+ * second. Corrects what the game reads from its input devices.
  */
 
 #define DIRECTINPUT_VERSION 0x0800
@@ -383,6 +383,12 @@ namespace FixedStep
      *
      * The game shows the buttons of the device used last, whose id is at `[0x01b84720]`. Keys and controllers set it
      * (`0x00823ef2` for the keys), but the mouse does not, so the buttons of a controller stayed. [`mouseUsed`] sets it too.
+     *
+     * When a device comes or goes, `FUN_00823390` opens all of them again (`0x0082348f`) and then left without reading any,
+     * so everything held was up for a step and pressed again after it. The hook on that jump (`0x0082349b`) goes on with
+     * the normal reading instead. The keyboard and the mouse are ready by then. The controllers have to be acquired first, and
+     * their state is empty until the first report, which most send every few ms. One that only reports changes still counts
+     * as let go until it does.
      */
     const Channel inputChannel {
         .install = [] {
@@ -396,6 +402,19 @@ namespace FixedStep
             });
             hook(find("8B 48 0C    8B 15 ?? ?? ?? ??    89 8A B0 13 00 00") + 0x03, [](SafetyHookContext& ctx) {
                 perStep(ctx.ecx, { 0x0c });
+            });
+            static uintptr_t readDevices;
+            readDevices = find("C6 05 ?? ?? ?? ?? 00    E9 ?? ?? ?? ??    8B 0D") + 0x0c;
+            hook(readDevices - 0x05, [](SafetyHookContext& ctx) {
+                for (u32 i = 0; i < field<u32>(ctx.esi, 0x2598); i++) {
+                    if (auto* controller = field<IDirectInputDevice8A*>(ctx.esi, controllerList + i * controllerSize)) {
+                        controller->Acquire();
+                    }
+                }
+                if (field<u32>(ctx.esi, 0x2598) != 0) {
+                    Sleep(10);
+                }
+                ctx.eip = readDevices;
             });
             uintptr_t pad = find("50    89 48 08    57    89 48 0C    FF 15 ?? ?? ?? ??    85 C0    0F 85");
             devices.getPadState = *reinterpret_cast<decltype(devices.getPadState)*>(pad + 0x0a);

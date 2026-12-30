@@ -45,6 +45,8 @@ Adds support for ultrawide resolutions and additional features.
   - Without the mod it stands still above 63 FPS
 - Plugging in or removing a USB stick no longer freezes the game
   - A controller still causes a very short pause
+- Buttons you hold are no longer let go and pressed again when a controller or another device comes or goes
+  - It can still happen with a few generic controllers
 - Music and voices come back when you leave the game's window for only a moment
   - Without the mod they can stay silent, and the next unit may never start its turn
 - Enemy turns run three times as fast while you hold RB, E or the right mouse button
