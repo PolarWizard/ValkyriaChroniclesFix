@@ -57,6 +57,7 @@ Adds support for ultrawide resolutions and additional features.
   - Without the mod the keys can stay on screen
 - Xbox controllers over Bluetooth without Steam Input no longer press two buttons at once
 - Moving or clicking the mouse shows the keys again after you used a controller
+- The view no longer turns further when you leave the game's window while you move the mouse
 - Pedals, throttles and similar devices you do not touch no longer act as a stick that is held
 - Diagonals on the d-pad work on controllers that are not Xbox ones
 - F10 and Alt+Space no longer stop the game until you press another key

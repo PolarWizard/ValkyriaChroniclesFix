@@ -551,6 +551,9 @@ namespace FixedStep
             hook(find("D9 5C 24 1C    89 86 78 25 00 00") + 0x04, [](SafetyHookContext& ctx) {
                 devices.server = ctx.esi;
                 wheelZoom = 1.0f;
+                // The wheel and the scaled movement. Only a mouse that can be read sets them, else the last ones stayed.
+                field<i32>(ctx.esi, 0x2510) = 0;
+                field<f32>(ctx.esi, 0x2520) = field<f32>(ctx.esi, 0x2524) = 0.0f;
                 field<f32>(ctx.esp, 0x1c) /= stepTime * stepTime;
             });
             hook(find("85 C0    75 05    B8 B6 00 00 00    50    8B 45 08") + 0x09, [](SafetyHookContext& ctx) {
