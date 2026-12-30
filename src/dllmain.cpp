@@ -2005,6 +2005,40 @@ void fixFullscreenSprites() {
 }
 
 /**
+ * @brief Stops the game from crashing in the message about a failed Direct3D call.
+ *
+ * @details
+ * `FUN_0081ff40` writes a debug message with the name of what failed. It takes the name from a table of 11 (`0x0097b97c`),
+ * but the refresh of a render target's copy in main memory (`FUN_004047c0`) reports number 11, one behind the end. What is
+ * there is not an address. Unless something happens to be loaded at it, the game crashes instead of going on without the
+ * copy. Those copies are the largest things in memory, 900 MB at 7680x2160 (see [`fixRenderTargetCopies`]), and so the
+ * first to fail.
+ *
+ * How was this found?
+ * `0x004045ca` pushes 11. `0x0081ff62` reads the name with it, unchecked, and the message formats it with `%s`.
+ *
+ * Why it works:
+ * The number is the only argument, at `[esp+4]` when the function starts. One without a name becomes 0, `NONE`.
+ *
+ * @return void
+ */
+void fixErrorMessage() {
+    Utils::SignatureHook hook {
+        .tag = __func__,
+        .signature = "33 C9    B8 FF FF 00 80    3B C2    74 0C    8B 04 CD",
+        .offset = 0
+    };
+    Utils::injectHook(yml.masterEnable, module, hook,
+        [](SafetyHookContext& ctx) {
+            u32& kind = *reinterpret_cast<u32*>(ctx.esp + 4);
+            if (kind > 10) {
+                kind = 0;
+            }
+        }
+    );
+}
+
+/**
  * @brief Counts the play time in the save list at every frame rate.
  *
  * @details
@@ -3330,6 +3364,7 @@ BOOL APIENTRY DllMain(
             fixBookPageMesh();
             fixFullscreenSprites();
             fixEffects2d();
+            fixErrorMessage();
             fixPlayTime();
             fixPictureBlur();
             fixTextureSharpness();
