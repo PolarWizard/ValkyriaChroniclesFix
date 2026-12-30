@@ -27,6 +27,8 @@
  * @brief Lets the camera follow the player's input in the step that reads it.
  */
 
+#include <array>
+
 #include "fixed_step.hpp"
 
 namespace FixedStep
@@ -45,6 +47,16 @@ namespace FixedStep
         bool due = false;           ///< The cameras still have to be updated in this step.
         bool aiming = false;        ///< The aim was updated in the last step.
         bool cursorHeld = false;    ///< The cursor's flag 4 when the step started.
+
+        using Pose = std::array<u8, 0x54>;  ///< Eye, target, up and roll of the camera at SlgCameraSystem `+0x90`.
+        Pose startPose{};           ///< The pose when the step started.
+        Pose ownPose{};             ///< The pose that the last update of the cameras left.
+
+        Pose currentPose() {
+            uintptr_t system = *battle != 0 ? field<uintptr_t>(*battle, 0x138) : 0;
+            uintptr_t camera = system != 0 ? field<uintptr_t>(system, 0x90) : 0;
+            return camera != 0 ? field<Pose>(camera, 0x50) : Pose{};
+        }
 
         /// The game's semaphore, by its virtual functions.
         struct Semaphore {
@@ -68,6 +80,9 @@ namespace FixedStep
                 return;
             }
             due = false;
+            if (currentPose() != startPose) {
+                return;     // a scripted scene has moved the camera in this step
+            }
             uintptr_t attack = *attackCamera;
             uintptr_t camera = *battle != 0 ? field<uintptr_t>(*battle, 0x138) : 0;
             __asm {
@@ -82,6 +97,7 @@ namespace FixedStep
                 call updateCamera
             noCamera:
             }
+            ownPose = currentPose();
         }
 
         /**
@@ -97,10 +113,15 @@ namespace FixedStep
          * `FUN_00512ce0` moves the map cursor. The aim turns in the second round (`FUN_00817dc0`), in `FUN_00503c70`.
          *
          * Why it works:
-         * The cameras are updated once per step, from the same values, only sooner after these have changed: at the end of
+         * The cameras are updated at most once per step, from the same values, only sooner after these have changed: at the end of
          * the first round, or right after the aim. So whatever reads a camera before that point still finds the one it
          * found there without this change: shots do not change. What comes later, as the markers and the direction a
          * soldier runs in, fits the picture of the same step. When an aim has just ended, the update runs in `capture`.
+         *
+         * The cameras are updated at the start of the step, as in the original, if something else moved the camera since
+         * the last update (the opening of a story battle), or if the camera of an attack was just set up (state 2000 at
+         * `+0xd8`). Without the second rule a hit would no longer cut to the target. If something else moves the camera
+         * before the late update, the update of that step is left out, and the next step starts with one.
          *
          * The effect thread reads the camera during the second round and makes its view matrix if it has changed, so the
          * update after the aim waits for it.
@@ -125,6 +146,10 @@ namespace FixedStep
             hook(start + 0x0b, [](SafetyHookContext& ctx) {
                 due = true;
                 cursorHeld = *mapCursor != 0 && (field<u32>(*mapCursor, 0xe0) & 4) != 0;
+                startPose = currentPose();
+                if (startPose != ownPose || (*attackCamera != 0 && field<i32>(*attackCamera, 0xd8) == 2000)) {
+                    follow();
+                }
                 ctx.eip = updateUnits;
             });
             hook(tasksEnd, [](SafetyHookContext&) {
