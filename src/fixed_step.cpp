@@ -75,6 +75,9 @@ namespace FixedStep
             uintptr_t* scene = nullptr;             ///< `0x01994458`: the 3D view, drawn on the screen unless `+0x3cc` is 0.
             uintptr_t* fade = nullptr;              ///< `0x01a3ba74`: `VlSimpleFade`, the fade of the whole screen.
             uintptr_t* loadingPicture = nullptr;    ///< `0x01b83ec0`: `VlLoading`, the picture of "Now Loading". May be 0.
+            uintptr_t* resourceServer = nullptr;    ///< `0x0198a3c0`: loads models, pictures and scripts. Busy: `0x80000000` in `+0x08`.
+            i32 (__cdecl* updateFiles)() = nullptr; ///< `FUN_008081e0`: goes on with every file being read.
+            i32 (__stdcall* updateTasks)(uintptr_t) = nullptr;  ///< `FUN_0057b980`: goes on with every task of a server.
             std::array<f32*, 2> timeSteps{};        ///< `0x01a7c5ac` and `0x01a79cdc`.
             uintptr_t app = 0;                      ///< The main loop's application object.
             uintptr_t limiterEnd = 0;               ///< `0x00821be1`: behind the limiter's waiting loop.
@@ -392,6 +395,25 @@ namespace FixedStep
         }
 
         /**
+         * @brief Goes on with loading between two steps, for as long as there is something to load and at most 4 ms.
+         *
+         * @details
+         * The game loads one thing after another, and each takes a few updates: open, read, close, unpack, create. With 30
+         * updates a second, the pictures of a talk and the models of a room would come later than at 60 FPS.
+         * Only these two updates run here, so nothing else in the game moves on. The order of loading stays the same,
+         * because the server still loads one thing at a time.
+         */
+        void load() {
+            uintptr_t server = *game.resourceServer;
+            i64 end = now() + clock.frequency / 250;
+            while (server != 0 && (field<u32>(server, 0x08) & 0x80000000) != 0 && now() < end) {
+                game.updateFiles();
+                game.updateTasks(server);
+                SwitchToThread();   // to the thread that reads
+            }
+        }
+
+        /**
          * @brief Decides what the next pass of the main loop is for, and waits until it is time for it.
          *
          * @details
@@ -444,6 +466,9 @@ namespace FixedStep
                 clock.firstFrame = clock.frameDue;
             }
             clock.frames = 0;
+            if (!loading) {
+                load();
+            }
             waitUntil(clock.frameStart - clock.stepTimes.ranked(13) - clock.frequency / 2000);
             clock.stepStart = now();
 
@@ -599,7 +624,10 @@ namespace FixedStep
      *
      * While `0x01b83e9c` is set, the game runs up to 20 updates per pass to load faster. Such a pass draws once and
      * nothing waits, see [`loadingStep`]. Before and after, some steps on a black screen only count up to the next stage.
-     * They are shorter, see [`nextStep`]. The fade is found in the update of `VlSimpleMovie` (`0x00607599`): its colour is at `+0x94`.
+     * They are shorter, see [`nextStep`]. The fade is found in the update of `VlSimpleMovie` (`0x00607599`): its colour is at
+     * `+0x94`.
+     * What the game loads while it runs is loaded between the steps too, see [`load`]. The unmodified game calls
+     * `FUN_008081e0` at `0x00821065` and `FUN_0057b980` in `FUN_0057b400`, the server's own update, both once per update.
      */
     void install(i32 cap, i32 enemyTurnSpeed, uintptr_t* pads, u32* activePad, i32 hideHudKey) {
         FixedStep::hideHudKey = hideHudKey;
@@ -637,6 +665,10 @@ namespace FixedStep
             operand(game.fastForward, find("55    8B EC    83 E4 F8    51    A1 ?? ?? ?? ??    53    56    57    8B F9    BB 14 00 00 00") + 0x08);
             operand(game.fade, find("8B 87 B4 02 00 00    83 E8 00    8B 0D ?? ?? ?? ??    56    8B 35") + 0x0b);
             operand(game.loadingPicture, find("C7 80 84 00 00 00 02 00 00 00    C3") - 0x28);
+            operand(game.resourceServer, find("A1 ?? ?? ?? ??    C7 46 60 2C 00 00 00    85 C0") + 0x01);
+            game.updateFiles = reinterpret_cast<i32(__cdecl*)()>(find("A1 ?? ?? ?? ??    53    8B 58 14    55    56    57"));
+            game.updateTasks = reinterpret_cast<i32(__stdcall*)(uintptr_t)>(
+                find("55    8B EC    83 EC 08    53    33 DB    56    57    89 5D F8    33 C0"));
             operand(game.frameMemory, find("A1 ?? ?? ?? ??    8B 48 08    2B 48 0C    89 48 28    3B 48 2C") + 0x01);
             operand(game.frameCounter, find("FF 05 ?? ?? ?? ??    E8 ?? ?? ?? ??    33 C0    39 05 ?? ?? ?? ??    74 05") + 0x02);
 
