@@ -427,10 +427,12 @@ namespace FixedStep
             fastForward = wantsFastForward();
             clock.speed = fastForward ? enemyTurn.speed : 1;
             clock.stepPeriod = clock.frequency / (stepsPerSecond * clock.speed);
-            u32 passTime = nextStep(field<u32>(ctx.esp, 0x14));
+            u32 refreshPeriod = field<u32>(ctx.esp, 0x14);
+            u32 passTime = nextStep(refreshPeriod);
             bool loading = *game.fastForward != 0;
             f32 sinceLastPass = static_cast<f32>(time - clock.passStart) * 60.0f / static_cast<f32>(clock.frequency);
             loadingStep = loading ? std::clamp(sinceLastPass, 0.0f, stepTime) : static_cast<f32>(passTime) / 1000.0f;
+            musicFade = 8.0f * 1000.0f / static_cast<f32>((std::min)(fullStep, refreshPeriod));  // the steps while it fades
             clock.passStart = time;
             if (loading || !clock.recorded) {
                 for (const Channel* channel : channels) {

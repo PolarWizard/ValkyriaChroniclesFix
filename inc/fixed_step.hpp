@@ -73,6 +73,9 @@ namespace FixedStep
     /// What the letters of the loading screen move by in an update: the time step, or while loading the time since the last pass.
     inline f32 loadingStep = stepTime;
 
+    /// How many updates a fade of the music on a black screen takes: as many as fit in the time of 8 updates at 60 FPS.
+    inline f32 musicFade = 8.0f;
+
     /// Reads the buttons between two steps, so that a step sees what was pressed and released again before it.
     void sampleInput();
 

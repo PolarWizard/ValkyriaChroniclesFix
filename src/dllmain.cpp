@@ -4280,6 +4280,45 @@ void fixBookWait() {
 }
 
 /**
+ * @brief Fades the music out faster where the screen is already black and the game waits for it.
+ *
+ * @details
+ * `FUN_00583530` fades the music out over a number of updates, 30 almost everywhere (`0x008c336c`). After the title's
+ * menu, for a new game or the save list, and after leaving a room in headquarters, the game starts it on a black screen
+ * and goes on only when it is over.
+ *
+ * How was this found?
+ * By logging what still changes on the black screen: only the music's own counter (`0x007fc4c5`).
+ *
+ * Why it works:
+ * The two instructions that pass the 30 (`0x006d27da` and `0x00659fe2`) read `musicFade` instead, 0.13 s at every refresh
+ * rate. The 30 itself has other readers and stays. Everywhere else the game waits behind a fade, where the steps are
+ * shorter, see `nextStep` in fixed_step.cpp.
+ *
+ * @return void
+ */
+void fixMusicWait() {
+    const f32* address = &FixedStep::musicFade;
+    std::string operand = Utils::bytesToString(std::span(reinterpret_cast<const u8*>(&address), sizeof(address)));
+
+    Utils::SignaturePatch titlePatch {
+        .tag = "fixMusicWait_title",
+        .signature = "83 7E 70 03    75 62    83 3D ?? ?? ?? ?? 00    74 11    D9 05",
+        .patch = operand,
+        .patchOffset = 0x11
+    };
+    Utils::injectPatch(yml.masterEnable, module, titlePatch);
+
+    Utils::SignaturePatch roomPatch {
+        .tag = "fixMusicWait_room",
+        .signature = "C7 86 9C 00 00 00 02 00 00 00    74 11    D9 05",
+        .patch = operand,
+        .patchOffset = 0x0e
+    };
+    Utils::injectPatch(yml.masterEnable, module, roomPatch);
+}
+
+/**
  * @brief Writes an import table entry, which is read-only memory.
  */
 void writeImport(void** entry, void* function) {
@@ -4474,6 +4513,7 @@ BOOL APIENTRY DllMain(
             fixCutInSound();
             skipLogo();
             fixBookWait();
+            fixMusicWait();
             installSaveBackups();
             if (yml.masterEnable) {
                 addMenuWheel();
