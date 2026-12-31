@@ -14,6 +14,7 @@ Adds support for ultrawide resolutions and additional features.
   - No FPS cap: the game draws as many frames as your PC can. `cap` in the yml sets a limit
   - Movement and the camera are as smooth as your display allows
   - The letters of "Now Loading" are written once a second, however fast your PC loads
+  - Water, the dashes on the path of a throw and those from enemies who fire at you move as fast as at 60 FPS
   - Without the mod, many timers run faster above 30 FPS, and below 30 FPS the whole game slows down
   - Buttons react a little later than at 60 FPS without the mod. Turning and aiming do not
 - Sharper picture: removes a slight blur the game puts over everything, text included

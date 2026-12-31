@@ -24,7 +24,7 @@
 
 /**
  * @file fixed_step_stored.cpp
- * @brief Gives animations and timers the right time step where they read a wrong one.
+ * @brief Gives animations and timers the right time step where they read a wrong one or none.
  */
 
 #include <windows.h>
@@ -42,6 +42,12 @@ namespace FixedStep
     {
         const f32 fullStep = stepTime;  ///< What the patched instructions read. It has to stay in memory.
         const f32* timeStep = nullptr;  ///< `0x01a7c5ac`: the time step of the running step.
+
+        /// What animations that count updates move by in a step, as far as in 1/30 s at 60 FPS.
+        const f64 waterStep = 1.0 * stepTime;
+        const f64 dashStep = 0.2 * stepTime;
+        /// A little more than twice 0.1: the path starts again above 1, and has to get there in 5 steps. 5 times 0.2 is just 1.
+        const f64 pathStep = 0.1000001 * stepTime;
     }
 
     /**
@@ -76,6 +82,14 @@ namespace FixedStep
      * replaced. In the shortened steps they are too fast then, but are not visible. Only an interface animation can be the
      * one picture on a black screen, and runs there for a second. So a hook at `0x00589d3a` takes back what is too much in a
      * short step, just before the game adds the speed. The object is in ECX, the position at `+0x60` of `[ecx+0x9c]`.
+     *
+     * Three animations add a constant in each update, so the unmodified game shows them faster the higher the frame rate.
+     * They read twice the constant, for their speed at 60 FPS. The channels blend them between two steps:
+     * - Water: `0x005cf745` adds 1 to the time its shader gets.
+     * - The dashes from an enemy who fires at the unit that moves: `0x0047947b` takes 0.2 from `+0xac` of
+     *   `SlgScoutDirection`. 1 is the distance of two dashes.
+     * - The dashes on the path of a throw: `0x004f804b` adds 0.1 to `+0x104` of `SlgScInterfaceGrenade`, for a path that
+     *   has changed. For one that has not, `0x004f7f1d` takes 0.1 from the texture position of its vertices.
      *
      * Not covered, because they never start behind a black screen: bullets (`0x00447a5e`) and the frame around the picture
      * at the start and end of an action (`0x004e85a8`, `0x004e8664`, `0x004e98b5`).
@@ -113,6 +127,10 @@ namespace FixedStep
         }
         timeStep = field<const f32*>(operands[0].first, 0);
         operands.emplace_back(find("D9 05 ?? ?? ?? ??    DC 0D ?? ?? ?? ??    D8 86 90 00 00 00    D9 9E 90 00 00 00") + 0x02, &loadingStep);
+        operands.emplace_back(find("D9 83 60 05 00 00    DC 05 ?? ?? ?? ??    D9 9B 60 05 00 00") + 0x08, &waterStep);
+        operands.emplace_back(find("D9 81 AC 00 00 00    DC 25 ?? ?? ?? ??    D9 99 AC 00 00 00") + 0x08, &dashStep);
+        operands.emplace_back(find("D9 46 10    DD 05 ?? ?? ?? ??    DC E9    D9 C9    D9 5E 10") + 0x05, &pathStep);
+        operands.emplace_back(find("D9 83 04 01 00 00    DC 05 ?? ?? ?? ??    D9 5C 24 28") + 0x08, &pathStep);
 
         static SafetyHookMid animationHook;
         animationHook = safetyhook::create_mid(find("D9 81 A4 00 00 00    8B 81 9C 00 00 00    D8 89 A0 00 00 00"), [](SafetyHookContext& ctx) {

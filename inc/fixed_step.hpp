@@ -79,7 +79,7 @@ namespace FixedStep
     /// Whether F1 to F12 (`number` 1 to 12) is down now, also while another window has the focus. The game does not draw then.
     bool isFunctionKeyDown(i32 number);
 
-    /// Gives instructions that read a wrong time step the right one. Throws if any of them is not found.
+    /// Gives instructions that read a wrong time step, or none, the right one. Throws if any of them is not found.
     void fixTimeSteps();
 
     /**
