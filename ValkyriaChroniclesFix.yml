@@ -37,7 +37,9 @@ enemyTurnSpeed: 3
 
 # ---------- Extras. All of them are off until you change them ----------
 
-# Skips the SEGA logo when the game starts.
+# Skips the SEGA logo, the "Now Loading" screen and the opening movie when the game starts.
+# The screen stays black for a few seconds while the game loads. Then the title appears.
+# The opening movie still plays when you wait on the title for a minute.
 skipLogo: false
 
 # Volume of the voices in talks and battles in percent, 0 to 100. 100 is the original volume.

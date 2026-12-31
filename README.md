@@ -87,7 +87,8 @@ Adds support for ultrawide resolutions and additional features.
   - Without the mod, a crash while the game saves can cost you that save
 - Large Address Aware (4 GB patch, applied automatically)
 - Optional: runs on Vulkan with DXVK, off by default
-- Optional: skips the SEGA logo when the game starts (`skipLogo`)
+- Optional: goes straight to the title when the game starts, without the SEGA logo, the "Now Loading" screen and the opening movie (`skipLogo`)
+  - The opening movie still plays when you wait on the title for a minute
 - Optional: quieter voices in talks and battles (`voiceVolume`)
 - Optional: a key that hides the HUD in battles while you hold it, for clean pictures (`hideHudKey`)
 - Optional changes to battles, all off by default

@@ -4180,30 +4180,66 @@ void** findImport(HMODULE importer, const char* name) {
 }
 
 /**
- * @brief Skips the logo movie at start (`skipLogo`).
+ * @brief Goes from the start of the game to the title without anything to watch (`skipLogo`).
  *
  * @details
- * The start of the game is the sequence "Boot Checker" (`FUN_005cd9e0`, state at `+0x60`). State 5 opens
- * `MOVIE/SEGALOGO.SFD` (3 s), state 10 starts loading the system data, and the states after it wait for the movie to end
- * and for the system data. The title comes after that.
+ * From the first frame to the title the game runs this:
+ * - The process `VlLoading` loads the picture of "Now Loading" and shows it. Behind it the game loads what it always needs.
+ * - The state "Boot Check" runs the sequence "Boot Checker" (`FUN_005cd9e0`, state at `+0x60`). State 5 opens
+ *   `MOVIE/SEGALOGO.SFD` (3 s), state 10 starts loading the system data, and the states after it wait for the movie to end
+ *   and for the system data.
+ * - The state "Title Menu" loads the title, plays `MOVIE/OPENING.SFD` and opens the menu.
  *
  * How was this found?
- * The file name is used only at `0x005cdb43`, in state 5.
+ * - The logo's file name is used only at `0x005cdb43`, in state 5.
+ * - The function that shows "Now Loading" (`FUN_005e7670`) has one call at start: at `0x005e7431`, in the update of
+ *   `VlLoading`, when its picture is loaded.
+ * - The opening movie is a page of the title's interface, `TitleInterfaceAdvertise` (`FUN_006cf9b0`). `FUN_006d0870`
+ *   opens it or the menu, by the argument of "Title Sequence". "Title Menu" (`FUN_00605620`) passes 1 for the menu if its
+ *   field `+0xf4` is 0. The field is set to 1 in two places: at `0x006055c3`, when "Boot Checker" is done, and at
+ *   `0x00605760`, when the title closes because nobody pressed START for a minute. The game then starts over from
+ *   "Boot Check", with the logo and the movie.
  *
  * Why it works:
- * State 0 jumps to state 5 because the sequence always asks for the movie (`+0x8c`). The jump now goes to state 10. The
- * movie object (`+0x90`) then stays null, which the game handles as a movie that could not be opened: it counts as over,
- * nothing is drawn, and nothing is freed at the end. Loading is not touched, and the title still waits for it.
+ * - Logo: state 0 jumps to state 5 because the sequence always asks for the movie (`+0x8c`). The jump now goes to state 10.
+ *   The movie object (`+0x90`) then stays null, which the game handles as a movie that could not be opened: it counts as
+ *   over, nothing is drawn, and nothing is freed at the end. Loading is not touched, and the title still waits for it.
+ * - "Now Loading": `FUN_005e7670` also turns on the fast updates for loading (`0x01b83e9c`), so it still runs. The hook
+ *   behind the call only takes back the fade-in (`+0x84`). The picture stays hidden, as it is between two loading screens,
+ *   and the screen stays black. Later loading screens set `+0x84` themselves.
+ * - Opening movie: without the write at `0x006055c3` the field stays 0, as when a player returns from a battle to the title.
+ *   The write at `0x00605760` is not touched, so the movie still plays after a minute without input.
  *
  * @return void
  */
 void skipLogo() {
-    Utils::SignaturePatch patch {
-        .tag = __func__,
+    bool enable = yml.masterEnable && yml.skipLogo;
+
+    Utils::SignaturePatch logoPatch {
+        .tag = "skipLogo_logo",
         .signature = "0F 85 E3 00 00 00    8B 4E 7C    8B 46 78    51    BB 01 00 00 00",
         .patch = "0F 85 67 01 00 00"    // jne 0x005cdb94
     };
-    Utils::injectPatch(yml.masterEnable && yml.skipLogo, module, patch);
+    Utils::injectPatch(enable, module, logoPatch);
+
+    Utils::SignatureHook loadingHook {
+        .tag = "skipLogo_loading",
+        .signature = "D9 9E 90 00 00 00    81 4E 08 00 00 00 20    A1 ?? ?? ?? ??    E8 ?? ?? ?? ??    8B 4C 24 14",
+        .offset = 0x17
+    };
+    Utils::injectHook(enable, module, loadingHook,
+        [](SafetyHookContext& ctx) {
+            *reinterpret_cast<u32*>(ctx.esi + 0x84) = 0;
+        }
+    );
+
+    Utils::SignaturePatch openingPatch {
+        .tag = "skipLogo_opening",
+        .signature = "01 78 08    89 BE F4 00 00 00    5F    5E    C3",
+        .patch = "90 90 90 90 90 90",
+        .patchOffset = 0x03
+    };
+    Utils::injectPatch(enable, module, openingPatch);
 }
 
 /**
