@@ -43,6 +43,7 @@ Adds support for ultrawide resolutions and additional features.
   - At 32:9, small maps have a lighter strip on both sides
 - No long freeze when the book opens, or when a dialogue or a potential's cut-in starts
   - Only in a window or borderless
+- Alt+Tab no longer crashes the game in exclusive full screen
 - Play time in the save list is right at every frame rate
   - Without the mod it stands still above 63 FPS
 - Plugging in or removing a USB stick no longer freezes the game

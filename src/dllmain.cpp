@@ -2457,6 +2457,33 @@ void fixErrorMessage() {
 }
 
 /**
+ * @brief Stops the game from crashing when the player leaves it in exclusive full screen, for example with Alt+Tab.
+ *
+ * @details
+ * `FUN_008256b0` presents a frame. It knows two errors, a lost device and one of the driver. On any other one it runs into
+ * an `int3`, a breakpoint left in by the developers, which ends the game without a debugger. On Windows 11, Present returns
+ * `E_FAIL` when another window comes to the front.
+ *
+ * How was this found?
+ * The unmodified game crashed at `0x008256f0` with `0x80004005` in EAX at the first Alt+Tab.
+ *
+ * Why it works:
+ * The device is still fine then, so only that frame is lost. With a `nop` the game goes on and waits until it is active
+ * again. A lost device still takes its own branch and is reset.
+ *
+ * @return void
+ */
+void fixLeavingFullScreen() {
+    Utils::SignaturePatch patch {
+        .tag = __func__,
+        .signature = "3D 68 08 76 88    74 06    CC    E9",
+        .patch = "90",
+        .patchOffset = 7
+    };
+    Utils::injectPatch(yml.masterEnable, module, patch);
+}
+
+/**
  * @brief Stops very small aim movements from going right or up, whatever their direction.
  *
  * @details
@@ -4328,6 +4355,7 @@ BOOL APIENTRY DllMain(
             fixFullscreenSprites();
             fixEffects2d();
             fixErrorMessage();
+            fixLeavingFullScreen();
             fixSmallAim();
             fixPlayTime();
             fixPictureBlur();
