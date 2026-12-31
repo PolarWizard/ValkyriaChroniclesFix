@@ -118,6 +118,7 @@ DXVK runs the game on Vulkan instead of on Direct3D 9. It comes with the mod and
 - To turn it on, set `dxvk: true` in `scripts/ValkyriaChroniclesFix.yml`
 - It needs a graphics card and driver with Vulkan 1.4. Some older cards with Vulkan 1.3 work too
 - If it cannot run, the game starts without it, and `scripts/ValkyriaChroniclesFix.log` says why
+- With `dxvk: true` and `borderless: false`, Alt+Enter does nothing. Alt+Tab works
 - If the game crashes or hangs with DXVK, set `dxvk: false`
 - A damaged `scripts/dxvk/d3d9.dll` can also cause that. Installing the mod again replaces it
 - The file `scripts/dxvk/d3d9.dll` is the unchanged 32-bit one of [DXVK 3.2.1](https://github.com/doitsujin/dxvk/releases/tag/v3.2.1)

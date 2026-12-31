@@ -4061,6 +4061,33 @@ void fixMenuKeys() {
 }
 
 /**
+ * @brief Turns Alt+Enter off when DXVK runs in exclusive full screen.
+ *
+ * @details
+ * DXVK puts its own window procedure in front of the game's in full screen and takes it out when the game leaves it.
+ * NVIDIA's Vulkan driver puts one in front of that. DXVK then cannot take its own out, and it no longer knows the game's,
+ * so the game gets no more messages: closing the window leaves the game running without one.
+ *
+ * How was this found?
+ * After Alt+Enter with `dxvk: true` and `borderless: false`, the game stayed in memory when its window was closed. The window
+ * procedure was the one of `opengl32.dll`. Without DXVK, without Alt+Enter or in a borderless window it closes.
+ *
+ * Why it works:
+ * `0x005cd406` asks for the switch when Alt+Enter is pressed. Alt+Tab does not leave full screen for good.
+ *
+ * @return void
+ */
+void keepDxvkFullScreen() {
+    Utils::SignaturePatch patch {
+        .tag = __func__,
+        .signature = "83 FE 0D    74 19    83 FE 12",
+        .patch = "90 90 90 90 90 90 90",
+        .patchOffset = 0x1e
+    };
+    Utils::injectPatch(yml.masterEnable && yml.dxvk && !yml.borderless, module, patch);
+}
+
+/**
  * @brief Keeps effect sounds from staying silent after a cut-in that ends early.
  *
  * @details
@@ -4370,6 +4397,7 @@ BOOL APIENTRY DllMain(
             fixDeviceChangeFreeze();
             fixFocusSound();
             fixMenuKeys();
+            keepDxvkFullScreen();
             fixCutInSound();
             skipLogo();
             installSaveBackups();
