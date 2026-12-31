@@ -24,13 +24,14 @@
 
 /**
  * @file fixed_step_stored.cpp
- * @brief Keeps animations and timers at their speed when they start in a shortened step.
+ * @brief Gives animations and timers the right time step where they read a wrong one.
  */
 
 #include <windows.h>
 #include <array>
 #include <span>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 #include "fixed_step.hpp"
@@ -44,9 +45,14 @@ namespace FixedStep
     }
 
     /**
-     * @brief Corrects the objects that take a speed from the time step once and keep it.
+     * @brief Corrects the objects that take a speed from the time step once and keep it, and the letters of the loading screen.
      *
      * @details
+     * The letters of "Now Loading" are written at `0x005e7149`: `FUN_005e70f0` adds 0.1 time steps to `+0x90` of
+     * `VlLoading` in each update, and 120 is one word. While loading, a pass has 20 updates. The unmodified game waits
+     * between two passes, so a word takes a second at every frame rate. Here nothing waits, and a second had up to 17 words.
+     * With the time since the last pass as the step it takes a second again.
+     *
      * Behind a black screen or an opaque fade the steps are shorter, see `shortestStep` in fixed_step.cpp. An object that
      * starts there keeps the speed for that short step, but goes on in full ones. The title screen took 16 s to build up at
      * 240 Hz instead of 2 s, and after loading a battle some models moved at half speed.
@@ -66,7 +72,7 @@ namespace FixedStep
      * - The clock of the controller's vibration, set once at the start: `0x00613f57`.
      *
      * Why it works:
-     * All of them read the full step instead: the address in the instruction, behind the 2 bytes of the opcode, is
+     * They read the full step instead: the address in the instruction, behind the 2 bytes of the opcode, is
      * replaced. In the shortened steps they are too fast then, but are not visible. Only an interface animation can be the
      * one picture on a black screen, and runs there for a second. So a hook at `0x00589d3a` takes back what is too much in a
      * short step, just before the game adds the speed. The object is in ECX, the position at `+0x60` of `[ecx+0x9c]`.
@@ -76,7 +82,7 @@ namespace FixedStep
      *
      * Call this last: it throws if something is not found, before it has changed anything.
      */
-    void fixStoredSteps() {
+    void fixTimeSteps() {
         const std::array signatures {
             "D9 05 ?? ?? ?? ??    DC 3D ?? ?? ?? ??    DE F9    D9 9E A4 00 00 00",         // interface animation
             "D9 05 ?? ?? ?? ??    C7 80 7C 0D 00 00 01 00 00 00",                           // model
@@ -101,11 +107,12 @@ namespace FixedStep
             "D9 05 ?? ?? ?? ??    D8 0D ?? ?? ?? ??    8B 4D D0",                           // scrolling texture
             "D9 05 ?? ?? ?? ??    51    DC 3D ?? ?? ?? ??    D9 5D F0",                     // vibration
         };
-        std::vector<uintptr_t> operands;
+        std::vector<std::pair<uintptr_t, const void*>> operands;    // and what each has to read
         for (const char* signature : signatures) {
-            operands.push_back(find(signature) + 0x02);
+            operands.emplace_back(find(signature) + 0x02, &fullStep);
         }
-        timeStep = field<const f32*>(operands[0], 0);
+        timeStep = field<const f32*>(operands[0].first, 0);
+        operands.emplace_back(find("D9 05 ?? ?? ?? ??    DC 0D ?? ?? ?? ??    D8 86 90 00 00 00    D9 9E 90 00 00 00") + 0x02, &loadingStep);
 
         static SafetyHookMid animationHook;
         animationHook = safetyhook::create_mid(find("D9 81 A4 00 00 00    8B 81 9C 00 00 00    D8 89 A0 00 00 00"), [](SafetyHookContext& ctx) {
@@ -116,9 +123,8 @@ namespace FixedStep
             throw std::runtime_error("cannot hook the interface animations");
         }
 
-        const f32* address = &fullStep;
-        std::string bytes = Utils::bytesToString(std::span(reinterpret_cast<const u8*>(&address), sizeof(address)));
-        for (uintptr_t operand : operands) {
+        for (const auto& [operand, value] : operands) {
+            std::string bytes = Utils::bytesToString(std::span(reinterpret_cast<const u8*>(&value), sizeof(value)));
             Utils::patch(operand, bytes);
         }
     }

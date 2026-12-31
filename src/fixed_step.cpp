@@ -111,6 +111,7 @@ namespace FixedStep
             i64 lastFrame = 0;      ///< The time the frame before it showed.
             i64 firstFrame = 0;     ///< The time the first frame of the last step showed.
             i64 stepStart = 0;      ///< When the running step has started.
+            i64 passStart = 0;      ///< When the last pass of the main loop has begun.
             i32 frames = 0;         ///< Frames drawn in the running step.
             bool skipFrame = false; ///< The running step is not presented.
             bool presented = false; ///< [`render`] has presented all frames of the running step.
@@ -368,6 +369,9 @@ namespace FixedStep
             u32 refreshPeriod = field<u32>(ctx.esp, 0x14);  // in 1/1000 of 1/60 s, like the time step
             u32 passTime = (std::min)(fullStep, (std::max)(refreshPeriod, clock.shortestStep));
             bool loading = *game.fastForward != 0;
+            f32 sinceLastPass = static_cast<f32>(time - clock.passStart) * 60.0f / static_cast<f32>(clock.frequency);
+            loadingStep = loading ? std::clamp(sinceLastPass, 0.0f, stepTime) : static_cast<f32>(passTime) / 1000.0f;
+            clock.passStart = time;
             if (loading || !clock.recorded) {
                 for (const Channel* channel : channels) {
                     channel->forget();
@@ -555,8 +559,8 @@ namespace FixedStep
      * for as long as the frame is drawn.
      *
      * While `0x01b83e9c` is set, the game runs up to 20 updates per pass to load faster. Such a pass draws once and
-     * nothing waits. Before and after, some steps on a black screen only count up to the next stage. They are shorter, see
-     * [`shortestStep`]. The fade is found in the update of `VlSimpleMovie` (`0x00607599`): its colour is at `+0x94`.
+     * nothing waits, see [`loadingStep`]. Before and after, some steps on a black screen only count up to the next stage.
+     * They are shorter, see [`shortestStep`]. The fade is found in the update of `VlSimpleMovie` (`0x00607599`): its colour is at `+0x94`.
      */
     void install(i32 cap, i32 enemyTurnSpeed, uintptr_t* pads, u32* activePad, i32 hideHudKey) {
         FixedStep::hideHudKey = hideHudKey;
@@ -642,7 +646,7 @@ namespace FixedStep
             if (!enabled) {
                 throw std::runtime_error("cannot enable the hooks");
             }
-            fixStoredSteps();
+            fixTimeSteps();
             std::string unlimited = "E8 03 00 00";  // 1000
             Utils::patch(refreshLimit + 0x02, unlimited);
             Utils::patch(refreshLimit + 0x09, unlimited);

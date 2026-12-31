@@ -70,14 +70,17 @@ namespace FixedStep
     /// What the wheel moved since the last frame, for the list of saves, which the game handles once per frame.
     inline i32 frameWheel = 0;
 
+    /// What the letters of the loading screen move by in an update: the time step, or while loading the time since the last pass.
+    inline f32 loadingStep = stepTime;
+
     /// Reads the buttons between two steps, so that a step sees what was pressed and released again before it.
     void sampleInput();
 
     /// Whether F1 to F12 (`number` 1 to 12) is down now, also while another window has the focus. The game does not draw then.
     bool isFunctionKeyDown(i32 number);
 
-    /// Makes what starts in a shortened step run at its speed in full ones. Throws if any part of it is not found.
-    void fixStoredSteps();
+    /// Gives instructions that read a wrong time step the right one. Throws if any of them is not found.
+    void fixTimeSteps();
 
     /**
      * @brief Finds a signature. Throws if it is missing, which leaves the game as it was: see [`install`].
