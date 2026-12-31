@@ -82,7 +82,7 @@ namespace Gdiplus {
 #include "sound_device.hpp"
 
 // Version string
-constexpr std::string VERSION = "2.1.1";
+constexpr std::string VERSION = "2.2.0";
 
 // .yml to struct
 typedef struct resolution_t {
