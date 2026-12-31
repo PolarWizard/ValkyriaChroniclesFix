@@ -30,6 +30,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <tuple>
@@ -382,6 +383,11 @@ namespace FixedStep
          * it is drawn, so the position it is drawn at is, to the bit, the one the step before left. The other two kinds
          * have values that only change at their birth: the random acceleration of a flame (`+0x20`), and the number of
          * the life that a system's particle is in (`+0x40`).
+         *
+         * Trees sway while they are drawn, by their clock. Whether a gust starts is a matter of luck in each frame, at
+         * `0x00434a0b`: a random number below 10/60 of the time since the last frame. The game's random numbers have 32768
+         * values, too few for the short time at high frame rates: at 600 FPS there were twice as many gusts. A second
+         * random number for the digits behind them (`[esp+0x38]`, 0 to 1) gives as many at every frame rate.
          */
         void installHooks() {
             auto operand = [](uintptr_t address) { return *reinterpret_cast<uintptr_t**>(address); };
@@ -411,6 +417,9 @@ namespace FixedStep
                 animateTexture(ctx.eax);
             });
             hook(find("D9 40 54    8B 49 24    8B 11    83 EC 08"), [](SafetyHookContext& ctx) { animateTexture(ctx.ecx); });
+            hook(find("D9 44 24 38    D9 46 74    DC 35 ?? ?? ?? ??    D8 8E 00 01 00 00"), [](SafetyHookContext& ctx) {
+                field<f32>(ctx.esp, 0x38) += static_cast<f32>(std::rand()) / RAND_MAX / RAND_MAX;
+            });
         }
     }
 
