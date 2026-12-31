@@ -616,6 +616,8 @@ namespace FixedStep
      * - `FUN_005ba810` searches the enemy's route: it tries 800 neighbours per update (`0x005bb2c5`) and gives up after 240
      *   updates (`0x005ba8aa`). Twice as many tries and half the updates find the same routes in the same time as at
      *   60 FPS.
+     * - "Game Over" (`FUN_006cabf0`) stays for 30 updates (`0x006cacc7`) and then for 60 (`0x006cad6f`). Half as many take
+     *   as long as at 60 FPS.
      *
      * Why it works:
      * Drawing builds its matrices beside the ones in the lists and never changes the lists: a second call gives the same
@@ -642,6 +644,8 @@ namespace FixedStep
             uintptr_t refreshLimit = find("81 F9 96 00 00 00    76 07    B9 96 00 00 00");
             uintptr_t routeTries = find("81 7C 24 44 20 03 00 00    0F 8D");
             uintptr_t routeUpdates = find("81 BE AC 02 00 00 F0 00 00 00    7E");
+            uintptr_t gameOverStart = find("C7 87 8C 00 00 00 1E 00 00 00");
+            uintptr_t gameOverEnd = find("C7 87 8C 00 00 00 3C 00 00 00");
             uintptr_t timeStep = find("D9 15 ?? ?? ?? ??    D9 1D ?? ?? ?? ??    D9 05 ?? ?? ?? ??    D8 15");
             uintptr_t end = find("51    E8 ?? ?? ?? ??    E8 ?? ?? ?? ??    83 3D ?? ?? ?? ?? 00    C7 05 ?? ?? ?? ?? 00 00 00 00");
             // The second call empties the lists: `push ebx; push edi; mov edi, [canvasList]`.
@@ -728,6 +732,10 @@ namespace FixedStep
             std::string halfTheUpdates = "78 00 00 00";     // 120
             Utils::patch(routeTries + 0x04, twiceTheTries);
             Utils::patch(routeUpdates + 0x06, halfTheUpdates);
+            std::string halfASecond = "0F 00 00 00";    // 15
+            std::string oneSecond = "1E 00 00 00";      // 30
+            Utils::patch(gameOverStart + 0x06, halfASecond);
+            Utils::patch(gameOverEnd + 0x06, oneSecond);
             spdlog::info("fixedStep : {} steps per second, {}", stepsPerSecond, cap == 0 ? "no frame cap" : std::format("at most {} frames", cap));
         }
         catch (const std::exception& e) {
