@@ -4243,6 +4243,43 @@ void skipLogo() {
 }
 
 /**
+ * @brief Opens a page of the book for input as soon as it is known that it has nothing new to announce.
+ *
+ * @details
+ * State 8 of a page (`+0x6c`) looks for something new to announce, such as an episode. `FUN_005921e0` looks for one kind
+ * per update, with its own state at `+0x74`. If nothing is new, the page takes input only 14 updates later, each time the
+ * player comes back to the book. That is half a second.
+ *
+ * How was this found?
+ * By logging the states of the page after a movie: 8 stays for 14 updates, without a timer or a file.
+ *
+ * Why it works:
+ * `FUN_005926c0` calls it at `0x005926dd` while `+0x70` is 0. The hook behind the call goes back to it for as long as that
+ * is so. Each call either goes on to the next thing or changes `+0x70`, so this ends. If there is something to announce,
+ * `+0x70` changes too and the page shows it as before.
+ *
+ * @return void
+ */
+void fixBookWait() {
+    Utils::SignatureHook hook {
+        .tag = __func__,
+        .signature = "E8 ?? ?? ?? ??    8B C3    5F    5E    5B    C3    8B FE    89 9E B8 00 00 00",
+        .offset = 5
+    };
+    static uintptr_t search = 0;
+    if (yml.masterEnable) {
+        search = Utils::patternScan(module.address, hook.signature);
+    }
+    Utils::injectHook(yml.masterEnable, module, hook,
+        [](SafetyHookContext& ctx) {
+            if (*reinterpret_cast<u32*>(ctx.esi + 0x70) == 0) {
+                ctx.eip = search;
+            }
+        }
+    );
+}
+
+/**
  * @brief Writes an import table entry, which is read-only memory.
  */
 void writeImport(void** entry, void* function) {
@@ -4436,6 +4473,7 @@ BOOL APIENTRY DllMain(
             keepDxvkFullScreen();
             fixCutInSound();
             skipLogo();
+            fixBookWait();
             installSaveBackups();
             if (yml.masterEnable) {
                 addMenuWheel();

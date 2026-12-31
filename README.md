@@ -49,6 +49,7 @@ Adds support for ultrawide resolutions and additional features.
 - Shorter waits on black screens: loading a save, opening the book and starting a movie or a battle take up to a second less
   - Music that still plays when the screen turns black fades out faster
   - What a battle loads while it runs is there sooner, so a turn starts earlier and you control the soldier you picked sooner
+  - The book takes input half a second sooner when you come back to it
 - Alt+Tab no longer crashes the game in exclusive full screen
 - Play time in the save list is right at every frame rate
   - Without the mod it stands still above 63 FPS
