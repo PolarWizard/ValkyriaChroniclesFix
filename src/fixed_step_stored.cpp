@@ -59,7 +59,7 @@ namespace FixedStep
      * between two passes, so a word takes a second at every frame rate. Here nothing waits, and a second had up to 17 words.
      * With the time since the last pass as the step it takes a second again.
      *
-     * Behind a black screen or an opaque fade the steps are shorter, see `shortestStep` in fixed_step.cpp. An object that
+     * Behind a black screen or an opaque fade the steps are shorter, see `nextStep` in fixed_step.cpp. An object that
      * starts there keeps the speed for that short step, but goes on in full ones. The title screen took 16 s to build up at
      * 240 Hz instead of 2 s, and after loading a battle some models moved at half speed.
      *

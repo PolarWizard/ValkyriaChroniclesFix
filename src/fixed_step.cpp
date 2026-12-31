@@ -49,6 +49,7 @@ namespace FixedStep
     {
         constexpr i32 maxSteps = 4;     ///< Steps per drawn frame at most. A longer debt is dropped.
         constexpr u32 fullStep = 60000 / stepsPerSecond;    ///< The time step in 1/1000 of 1/60 s, as the main loop has it.
+        constexpr u32 hiddenStep = 60000 / 240;             ///< The same while nothing can be seen, see [`Shown`].
         constexpr std::array channels { &lookChannel, &cameraChannel, &modelChannel, &effectChannel, &ribbonChannel, &hudChannel, &inputChannel };
 
         std::vector<SafetyHookMid> hooks;
@@ -73,6 +74,7 @@ namespace FixedStep
             uintptr_t* battleSwitches = nullptr;    ///< `0x01b8340c`: the debug switches of a battle, 0 outside of battles.
             uintptr_t* scene = nullptr;             ///< `0x01994458`: the 3D view, drawn on the screen unless `+0x3cc` is 0.
             uintptr_t* fade = nullptr;              ///< `0x01a3ba74`: `VlSimpleFade`, the fade of the whole screen.
+            uintptr_t* loadingPicture = nullptr;    ///< `0x01b83ec0`: `VlLoading`, the picture of "Now Loading". May be 0.
             std::array<f32*, 2> timeSteps{};        ///< `0x01a7c5ac` and `0x01a79cdc`.
             uintptr_t app = 0;                      ///< The main loop's application object.
             uintptr_t limiterEnd = 0;               ///< `0x00821be1`: behind the limiter's waiting loop.
@@ -99,6 +101,13 @@ namespace FixedStep
             }
         };
 
+        /// What the last step has drawn, which decides how long the next one is.
+        enum class Shown {
+            nothing,    ///< Nothing at all, or an opaque fade in front of everything.
+            picture,    ///< One picture: a black one, a logo or a movie.
+            scene,
+        };
+
         /// All times are in ticks of the performance counter.
         struct Clock {
             i64 frequency = 0;
@@ -116,7 +125,7 @@ namespace FixedStep
             bool skipFrame = false; ///< The running step is not presented.
             bool presented = false; ///< [`render`] has presented all frames of the running step.
             bool recorded = false;  ///< The channels recorded the last step.
-            u32 shortestStep = fullStep;    ///< The next step may be as short as this, if a frame is.
+            Shown shown = Shown::scene;
             Recent<3> firstTimes;   ///< How long the first frame of a step took, from its start to the next one's.
             Recent<5> frameTimes;   ///< The same for the other frames.
             Recent<16> stepTimes;   ///< How long the steps took until they could be drawn.
@@ -193,23 +202,53 @@ namespace FixedStep
         }
 
         /**
-         * @brief How short the next step may be, by what the last one has drawn.
+         * @brief What the last step has drawn.
          *
          * @details
-         * With at most one picture there is nothing to blend: a black screen or a logo. A step is as long as a frame at the
-         * refresh rate of the launcher then.
-         * Behind an opaque fade the game counts updates before it goes on, and nothing can be seen. The steps are as long as
-         * at 60 FPS then. A fade that is not at its usual depth (`+0x88`, usually `+0x90`) may be behind a text or a picture.
+         * A fade that is not at its usual depth (`+0x88`, usually `+0x90`) may be behind a text or a picture.
          */
-        u32 shortestStep() {
+        Shown whatIsShown() {
             u32 items = 0;
             forEachItem([&items](uintptr_t, uintptr_t) { items++; });
             if (items <= 1) {
-                return 0;
+                return items == 0 ? Shown::nothing : Shown::picture;
             }
             uintptr_t fade = *game.fade;
             bool hidden = fade != 0 && field<u32>(fade, 0x94) >= 0xff000000 && field<f32>(fade, 0x88) == field<f32>(fade, 0x90);
-            return hidden ? (std::min)(fullStep, 1000u) : fullStep;
+            return hidden ? Shown::nothing : Shown::scene;
+        }
+
+        /**
+         * @brief How long the next step is, in 1/1000 of 1/60 s.
+         *
+         * @details
+         * With one picture there is nothing to blend, so a step is as long as a frame at the refresh rate of the launcher.
+         * While nothing can be seen, the game mostly waits: a scene ends and the next one starts one stage per update, and
+         * the music fades out over 30 updates. So these steps are as short as possible. Timers keep their speed, because
+         * the time step is as short as the step. While the game loads, nothing waits, so the steps stay as at 60 FPS.
+         *
+         * @param refreshPeriod The time between two frames at the refresh rate of the launcher.
+         */
+        u32 nextStep(u32 refreshPeriod) {
+            if (clock.shown == Shown::nothing) {
+                return *game.fastForward != 0 ? 1000 : hiddenStep;
+            }
+            return clock.shown == Shown::picture ? (std::min)(fullStep, refreshPeriod) : fullStep;
+        }
+
+        /**
+         * @brief Fades the picture of "Now Loading" out in as many steps as at 60 FPS.
+         *
+         * @details
+         * It lies in front of the fade. `FUN_005e70f0` takes the rate at `+0x8c` times the time step from its alpha, which
+         * is 15 updates at 60 FPS, while the next scene waits for a number of updates. With the shorter steps the scene
+         * would appear behind the picture. The game sets the rate anew whenever it shows or hides the picture.
+         */
+        void fadeLoadingPicture() {
+            uintptr_t picture = *game.loadingPicture;
+            if (clock.shown == Shown::nothing && picture != 0 && field<u32>(picture, 0x84) == 2) {
+                field<f32>(picture, 0x8c) = 1000.0f / (15.0f * hiddenStep);
+            }
         }
 
         /// Calls a virtual function of the application object.
@@ -366,8 +405,7 @@ namespace FixedStep
             fastForward = wantsFastForward();
             clock.speed = fastForward ? enemyTurn.speed : 1;
             clock.stepPeriod = clock.frequency / (stepsPerSecond * clock.speed);
-            u32 refreshPeriod = field<u32>(ctx.esp, 0x14);  // in 1/1000 of 1/60 s, like the time step
-            u32 passTime = (std::min)(fullStep, (std::max)(refreshPeriod, clock.shortestStep));
+            u32 passTime = nextStep(field<u32>(ctx.esp, 0x14));
             bool loading = *game.fastForward != 0;
             f32 sinceLastPass = static_cast<f32>(time - clock.passStart) * 60.0f / static_cast<f32>(clock.frequency);
             loadingStep = loading ? std::clamp(sinceLastPass, 0.0f, stepTime) : static_cast<f32>(passTime) / 1000.0f;
@@ -466,7 +504,8 @@ namespace FixedStep
          * so the last frame is presented here too, and the main loop's Present is skipped.
          */
         void __cdecl render() {
-            clock.shortestStep = shortestStep();
+            clock.shown = whatIsShown();
+            fadeLoadingPicture();
             for (const Channel* channel : channels) {
                 channel->capture();
             }
@@ -560,7 +599,7 @@ namespace FixedStep
      *
      * While `0x01b83e9c` is set, the game runs up to 20 updates per pass to load faster. Such a pass draws once and
      * nothing waits, see [`loadingStep`]. Before and after, some steps on a black screen only count up to the next stage.
-     * They are shorter, see [`shortestStep`]. The fade is found in the update of `VlSimpleMovie` (`0x00607599`): its colour is at `+0x94`.
+     * They are shorter, see [`nextStep`]. The fade is found in the update of `VlSimpleMovie` (`0x00607599`): its colour is at `+0x94`.
      */
     void install(i32 cap, i32 enemyTurnSpeed, uintptr_t* pads, u32* activePad, i32 hideHudKey) {
         FixedStep::hideHudKey = hideHudKey;
@@ -597,6 +636,7 @@ namespace FixedStep
             operand(game.renderer, find("8B 35 ?? ?? ?? ??    39 AE 98 00 00 00    0F 85") + 0x02);
             operand(game.fastForward, find("55    8B EC    83 E4 F8    51    A1 ?? ?? ?? ??    53    56    57    8B F9    BB 14 00 00 00") + 0x08);
             operand(game.fade, find("8B 87 B4 02 00 00    83 E8 00    8B 0D ?? ?? ?? ??    56    8B 35") + 0x0b);
+            operand(game.loadingPicture, find("C7 80 84 00 00 00 02 00 00 00    C3") - 0x28);
             operand(game.frameMemory, find("A1 ?? ?? ?? ??    8B 48 08    2B 48 0C    89 48 28    3B 48 2C") + 0x01);
             operand(game.frameCounter, find("FF 05 ?? ?? ?? ??    E8 ?? ?? ?? ??    33 C0    39 05 ?? ?? ?? ??    74 05") + 0x02);
 

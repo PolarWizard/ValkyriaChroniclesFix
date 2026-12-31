@@ -46,6 +46,8 @@ Adds support for ultrawide resolutions and additional features.
   - At 32:9, small maps have a lighter strip on both sides
 - No long freeze when the book opens, or when a dialogue or a potential's cut-in starts
   - Only in a window or borderless
+- Shorter waits on black screens: loading a save, opening the book and starting a movie or a battle take up to a second less
+  - Music that still plays when the screen turns black fades out faster
 - Alt+Tab no longer crashes the game in exclusive full screen
 - Play time in the save list is right at every frame rate
   - Without the mod it stands still above 63 FPS
